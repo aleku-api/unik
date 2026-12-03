@@ -10,3 +10,4 @@ Abrir: https://aleku-api.github.io/unik/
 
 ## Créditos
 - Cuerpo 3D: malla base, formas y pesos del esqueleto de [MakeHuman](http://www.makehumancommunity.org) (CC0 1.0). `tools/build_body.py` genera `assets/body.bin` a partir de esos datos.
+- Fotos de referencia de estilos: imágenes con licencia Creative Commons (CC0, CC BY, CC BY-SA) o dominio público, obtenidas mediante [Openverse](https://openverse.org). El autor y la licencia de cada foto se muestran en la app y están en `assets/styles/credits.json`.

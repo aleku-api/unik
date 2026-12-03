@@ -5,6 +5,7 @@ import { STYLES, styleById } from './styles.js';
 import { completeMeasures, M_LABELS, recommendations, garmentSpecs, pickMaterial, GARMENT_LIST, silhouette, MATERIALS } from './reco.js';
 
 try { await bodyReady; } catch (e) { console.error('No se pudo cargar el cuerpo 3D', e); }
+let PHOTOS = {}; try { PHOTOS = await (await fetch('assets/styles/credits.json')).json(); } catch { }
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -289,7 +290,7 @@ function renderDesign() {
     <div class="field"><span>1 · Elige tu estilo</span><p class="hint" style="margin:0">Cada outfit de referencia se muestra en tu propio cuerpo 3D. Toca uno para usarlo como base.</p>
       <div class="stylegrid" id="dSt">
         <button class="scard free${d.style === 'libre' ? ' on' : ''}" data-s="libre"><div class="ph">✎</div><b>Lo armo yo</b><small>No sé qué estilo: elijo cada detalle</small></button>
-        ${STYLES.map(st => `<button class="scard${d.style === st.id ? ' on' : ''}" data-s="${st.id}"><img data-thumb="${st.id}" alt="${st.name}"${thumbs.map[st.id] ? ` src="${thumbs.map[st.id]}"` : ''}><b>${st.name}</b><small>${st.desc}</small></button>`).join('')}
+        ${STYLES.map(st => { const ph = (PHOTOS[st.id] || [])[0]; return `<button class="scard${d.style === st.id ? ' on' : ''}" data-s="${st.id}"><div class="sph">${ph ? `<img class="photo" src="assets/styles/${ph.file}" alt="${st.name}" loading="lazy">` : ''}<img class="${ph ? 'mini3d' : ''}" data-thumb="${st.id}" alt="${st.name} en 3D"${thumbs.map[st.id] ? ` src="${thumbs.map[st.id]}"` : ''}></div><b>${st.name}</b><small>${st.desc}</small></button>`; }).join('')}
       </div></div>
     <div class="card" id="dStInfo"></div>
     <div class="field"><span>2 · Personaliza tu prenda</span><p class="hint" style="margin:0">Ajusta lo que quieras; si elegiste «Lo armo yo», aquí decides todo.</p></div>
@@ -350,7 +351,10 @@ function renderStyleInfo() {
   const el = $('#dStInfo'); if (!el) return;
   const st = styleById(S.design.style);
   if (st.id === 'libre') { el.innerHTML = `<h3>✎ Diseño libre</h3><p class="muted">Elige abajo la prenda, el ajuste, el color y la tela. Puedes volver a elegir un estilo cuando quieras.</p>`; return; }
-  el.innerHTML = `<div class="card-h"><h3>${st.name}</h3><button class="link" data-go="fit">Ver en 3D</button></div><p class="muted">${st.tip}</p><b class="tiny">Piezas clave del outfit</b><ul>${st.pieces.map(x => `<li>${x}</li>`).join('')}</ul>`;
+  const ph = PHOTOS[st.id] || [];
+  el.innerHTML = `<div class="card-h"><h3>${st.name}</h3><button class="link" data-go="fit">Ver en mi cuerpo 3D</button></div>
+    ${ph.length ? `<div class="refs">${ph.map(p => `<figure><img src="assets/styles/${p.file}" alt="${esc(p.title || st.name)}" loading="lazy"><figcaption>Foto: <a href="${p.source}" target="_blank" rel="noopener">${esc(p.creator || 'autor')}</a> · <a href="${p.license_url}" target="_blank" rel="noopener">${p.license}</a></figcaption></figure>`).join('')}${thumbs.map[st.id] ? `<figure><img src="${thumbs.map[st.id]}" alt="En tu cuerpo"><figcaption>Así se vería en tu cuerpo</figcaption></figure>` : ''}</div>` : ''}
+    <p class="muted">${st.tip}</p><b class="tiny">Piezas clave del outfit</b><ul>${st.pieces.map(x => `<li>${x}</li>`).join('')}</ul>`;
 }
 function applyStyle(st) {
   const d = S.design; d.style = st.id;
