@@ -61,15 +61,25 @@ if (S.m) {
   const b = document.createElement('button'); b.className = 'btn ghost'; b.textContent = 'Ver mi modelo guardado';
   b.onclick = () => show('body'); $('#home .btn.primary').after(b);
 }
-$('#demoBtn').onclick = () => {
-  S.name = 'Demo'; S.height = 165; S.posture = 'stand'; S.limbs = { la: 'full', ra: 'full', ll: 'full', rl: 'full' }; S.needs = [];
-  S.m = completeMeasures({ height: 165, shoulderW: 40, chestW: 31, chestD: 23, waistW: 27, waistD: 20, hipW: 35, hipD: 25, torsoLen: 48, armLen: 56, legLen: 79 });
-  S.outfit = null; save(); toast('Modelo de ejemplo creado'); show('body');
+const DEMOS = {
+  fem: { name: 'Ejemplo', form: 'fem', m: { height: 165, shoulderW: 39, chestW: 30, chestD: 23, waistW: 25.5, waistD: 19, hipW: 35, hipD: 25.5, torsoLen: 48, armLen: 56, legLen: 79 } },
+  masc: { name: 'Ejemplo', form: 'masc', m: { height: 176, shoulderW: 45, chestW: 34, chestD: 24.5, waistW: 29.5, waistD: 21, hipW: 34, hipD: 24, torsoLen: 52, armLen: 61, legLen: 84 } },
 };
+function loadDemo(k) {
+  const D = DEMOS[k];
+  S.name = D.name; S.height = D.m.height; S.posture = 'stand'; S.form = D.form; S.limbs = { la: 'full', ra: 'full', ll: 'full', rl: 'full' }; S.needs = [];
+  S.m = completeMeasures(D.m); S.outfit = null; save(); toast('Cuerpo de ejemplo creado'); show('body');
+}
+$('#demoBtn').onclick = () => sheet(`<h2>Cuerpo de ejemplo</h2><p class="muted">Elige un maniquí para probar la app sin escanearte.</p>
+  <button class="btn primary" id="dmF">Maniquí femenino</button><button class="btn ghost" id="dmM">Maniquí masculino</button>`, (el) => {
+  el.querySelector('#dmF').onclick = () => { closeSheet(); loadDemo('fem'); };
+  el.querySelector('#dmM').onclick = () => { closeSheet(); loadDemo('masc'); };
+});
 
 /* ---------- preparación ---------- */
 $('#name').value = S.name || ''; if (S.height) $('#height').value = S.height;
 chipGroup($('#postureChips'), { value: S.posture, onChange: v => { S.posture = v; save(); } });
+chipGroup($('#formChips'), { value: S.form || 'neutral', onChange: v => { S.form = v; save(); } });
 $('#toScan').onclick = () => {
   const h = Number($('#height').value);
   if (!(h >= 60 && h <= 230)) { toast('Escribe tu estatura en centímetros'); $('#height').focus(); return; }
@@ -216,10 +226,12 @@ function openNeeds(after) {
     <p class="muted tiny">Esta información solo se usa para adaptar tu modelo y tu ropa. Se guarda únicamente en tu teléfono.</p>
     ${L.map(([k, l]) => `<div class="limb" data-k="${k}"><span>${l}</span>${chips(opts)}</div>`).join('')}
     <div class="limb"><span>Postura del modelo</span><div id="np">${chips([['stand', 'De pie'], ['seat', 'Sentado/a']])}</div></div>
+    <div class="limb"><span>Forma del maniquí</span><div id="nf">${chips([['neutral', 'Neutra'], ['fem', 'Femenina'], ['masc', 'Masculina']])}</div></div>
     <div class="limb"><span>Necesidades</span><div id="nn">${chips(NEEDS, true)}</div></div>
     <button class="btn primary" id="nOk">Guardar</button>`, (el) => {
     el.querySelectorAll('.limb[data-k]').forEach(d => chipGroup(d.querySelector('.chips'), { value: S.limbs[d.dataset.k], onChange: v => S.limbs[d.dataset.k] = v }));
     chipGroup(el.querySelector('#np .chips'), { value: S.posture, onChange: v => S.posture = v });
+    chipGroup(el.querySelector('#nf .chips'), { value: S.form || 'neutral', onChange: v => S.form = v });
     chipGroup(el.querySelector('#nn .chips'), { multi: true, value: S.needs, onChange: v => S.needs = v });
     el.querySelector('#nOk').onclick = () => { save(); closeSheet(); toast('Adaptaciones guardadas'); if (after) after(); else if ($('#body').classList.contains('show')) renderBody(); };
   });
@@ -249,7 +261,7 @@ $('#saveManual').onclick = () => {
 };
 
 /* ---------- cuerpo ---------- */
-function rig() { return buildRig(S.m, S.limbs, S.posture); }
+function rig() { return buildRig(S.m, S.limbs, S.posture, S.form || 'neutral'); }
 function renderBody() {
   if (!S.m) return;
   const v = getViewer(); v.mount($('#bodyViewer')); v.controls.autoRotate = true;
@@ -319,7 +331,7 @@ function renderDesign() {
 const thumbs = { key: '', map: {}, busy: false };
 async function genThumbs() {
   if (!S.m) return;
-  const key = JSON.stringify([S.m, S.limbs, S.posture]);
+  const key = JSON.stringify([S.m, S.limbs, S.posture, S.form]);
   if (thumbs.key === key || thumbs.busy) return;
   thumbs.busy = true; thumbs.map = {};
   const v = getViewer(), r = rig();
@@ -510,4 +522,4 @@ function buildPrint(P, snap) {
 }
 
 // exponer para pruebas
-window.__unik = { S, show, selectLook, STYLES, processScan, genThumbs };
+window.__unik = { S, show, selectLook, STYLES, processScan, genThumbs, snap: (a) => getViewer().snapshot(600, 900, a) };
