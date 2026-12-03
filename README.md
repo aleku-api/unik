@@ -7,3 +7,6 @@ App web para celular: escanea tu cuerpo en 3D con la cámara, diseña tu prenda,
 - Inclusiva: adaptaciones para silla de ruedas, extremidades ausentes o parciales y prótesis, con lenguaje siempre positivo.
 
 Abrir: https://aleku-api.github.io/unik/
+
+## Créditos
+- Cuerpo 3D: malla base, formas y pesos del esqueleto de [MakeHuman](http://www.makehumancommunity.org) (CC0 1.0). `tools/build_body.py` genera `assets/body.bin` a partir de esos datos.

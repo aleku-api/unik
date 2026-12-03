@@ -1,9 +1,10 @@
 // Unik · App principal
-import { Viewer, buildRig } from './avatar.js';
+import { Viewer, buildRig, ready as bodyReady } from './avatar.js';
 import { Scanner, loadDetector, measureFront, measureSide } from './scan.js';
 import { STYLES, styleById } from './styles.js';
 import { completeMeasures, M_LABELS, recommendations, garmentSpecs, pickMaterial, GARMENT_LIST, silhouette, MATERIALS } from './reco.js';
 
+try { await bodyReady; } catch (e) { console.error('No se pudo cargar el cuerpo 3D', e); }
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
