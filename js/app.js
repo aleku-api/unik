@@ -2,6 +2,7 @@
 import { Viewer, buildRig, ready as bodyReady } from './avatar.js';
 import { Scanner, loadDetector, measureFront, measureSide } from './scan.js';
 import { STYLES, styleById } from './styles.js';
+import { priceOf, soles, SHIPPING, IGV, LABOR_RATE, FABRIC_PRICE, MARKET_SOURCES } from './price.js';
 import { completeMeasures, M_LABELS, recommendations, garmentSpecs, pickMaterial, GARMENT_LIST, silhouette, MATERIALS } from './reco.js';
 
 try { await bodyReady; } catch (e) { console.error('No se pudo cargar el cuerpo 3D', e); }
@@ -12,17 +13,18 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<':
 
 /* ---------- estado ---------- */
 const DEF_DESIGN = { garment: 'polo', style: 'minimalista', fit: 'regular', sleeve: 'short', length: 'hip', pantFit: 'straight', climate: 'templado', priority: ['comodidad'], color: '#f2f2f2', pattern: 'liso', owned: '0', notes: '' };
-let S = load() || { name: '', height: null, posture: 'stand', m: null, limbs: { la: 'full', ra: 'full', ll: 'full', rl: 'full' }, needs: [], design: { ...DEF_DESIGN }, outfit: null, lookId: 'mine', orders: [] };
+let S = load() || { name: '', height: null, posture: 'stand', m: null, limbs: { la: 'full', ra: 'full', ll: 'full', rl: 'full' }, needs: [], design: { ...DEF_DESIGN }, outfit: null, lookId: 'mine', orders: [], cart: [] };
 function load() { try { return JSON.parse(localStorage.getItem('unik') || 'null'); } catch { return null; } }
 function save() { localStorage.setItem('unik', JSON.stringify(S)); }
 const needsSet = () => new Set(S.needs);
+S.cart = S.cart || []; S.orders = S.orders || [];
 
 /* ---------- navegación ---------- */
 let viewer = null;
 function getViewer() { return viewer || (viewer = new Viewer()); }
 function show(id) {
   $$('.screen').forEach(s => s.classList.toggle('show', s.id === id));
-  const tabbed = ['body', 'design', 'reco', 'fit', 'order'].includes(id);
+  const tabbed = ['body', 'design', 'reco', 'fit', 'order', 'cart'].includes(id);
   $('#tabs').hidden = !tabbed;
   $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.go === id || (id === 'reco' && b.dataset.go === 'design')));
   if (id !== 'scan' && scanner) { scanner.stop(); scanning = false; }
@@ -31,13 +33,14 @@ function show(id) {
   if (id === 'reco') renderReco();
   if (id === 'fit') renderFit();
   if (id === 'order') renderOrder();
+  if (id === 'cart') renderCart();
   if (id === 'manual') renderManual();
   $('#' + id).scrollTop = 0;
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-go]'); if (!b) return;
   const id = b.dataset.go;
-  if (['body', 'design', 'fit', 'order'].includes(id) && !S.m) { toast('Primero crea tu modelo 3D'); return show('home'); }
+  if (['body', 'design', 'fit', 'order', 'cart'].includes(id) && !S.m) { toast('Primero crea tu modelo 3D'); return show('home'); }
   show(id);
 });
 function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('show'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('show'), 2600); }
@@ -489,20 +492,120 @@ function renderOrder() {
       <table class="otable">${x.specs.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>
       <div class="mat"><b>${x.mat.name}</b><div class="comp">${x.mat.comp}</div><ul>${x.mat.extras.map(e => `<li>${e}</li>`).join('')}</ul></div>
       ${x.adapt.length ? `<div class="mat"><b>Adaptaciones</b><ul>${x.adapt.map(a => `<li>${a}</li>`).join('')}</ul></div>` : ''}
+      <div class="price-row"><span>Precio estimado</span><b>${soles(priceOf(x.p, S.m, needsSet(), S.posture).total)}</b></div>
     </div>`).join('')}
     ${S.design.notes ? `<div class="card"><h3>Detalles</h3><p class="muted">${esc(S.design.notes)}</p></div>` : ''}
     <div class="card notice"><h3>♻ Compra consciente</h3><p class="muted">Cantidad: <b>1 unidad por prenda</b>, hecha a tu medida.${owned >= 3 ? ' Ya tienes varias prendas parecidas: revisa si esta combina con ellas antes de enviarla.' : ''} Medidas estimadas por escaneo: pide al taller que las confirme con cinta métrica en la primera prueba.</p></div>
-    <button class="btn primary" id="oPdf">Descargar ficha (PDF)</button>
-    <button class="btn ghost" id="oShare">Compartir con mi taller</button>
-    <button class="btn ghost" id="oSave">Guardar pedido</button>`;
+    <button class="btn primary" id="oCart">🛒 Añadir al carrito</button>
+    <button class="btn ghost" id="oPdf">Descargar ficha (PDF)</button>
+    <button class="btn ghost" id="oShare">Compartir con mi taller</button>`;
   const chosen = () => P.filter((_, i) => $(`[data-pi="${i}"]`).checked);
   $('#oPdf').onclick = () => { buildPrint(chosen(), snap); window.print(); };
   $('#oShare').onclick = async () => {
     const txt = orderText(chosen());
     try { if (navigator.share) await navigator.share({ title: 'Ficha de confección · Unik', text: txt }); else { await navigator.clipboard.writeText(txt); toast('Ficha copiada al portapapeles'); } } catch { }
   };
-  $('#oSave').onclick = () => { S.orders.push({ date: new Date().toISOString(), text: orderText(chosen()) }); save(); toast('Pedido guardado en tu teléfono'); };
+  $('#oCart').onclick = () => {
+    const ch = chosen(); if (!ch.length) return toast('Marca al menos una prenda');
+    for (const x of ch) S.cart.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), piece: x.p, snap, note: S.design.notes || '' });
+    save(); updateBadge(); toast(`${ch.length === 1 ? 'Prenda añadida' : ch.length + ' prendas añadidas'} al carrito`); show('cart');
+  };
 }
+
+/* ---------- carrito y compra ---------- */
+let ship = 'lima';
+function updateBadge() { const b = $('#cartBadge'); if (!b) return; b.textContent = S.cart.length; b.hidden = !S.cart.length; }
+function cartTotals() {
+  const items = S.cart.map(it => ({ it, pr: priceOf(it.piece, S.m, needsSet(), S.posture) }));
+  const sub = items.reduce((a, x) => a + x.pr.total, 0), sh = S.cart.length ? SHIPPING[ship][1] : 0;
+  return { items, sub, sh, total: sub + sh };
+}
+function renderCart() {
+  updateBadge();
+  const T = cartTotals();
+  if (!T.items.length) {
+    $('#cartBody').innerHTML = `<div class="card center-card"><div class="big-ico">🛒</div><h3>Tu carrito está vacío</h3><p class="muted">Diseña una prenda y añádela desde la ficha de confección.</p></div>
+      <button class="btn primary" data-go="design">Diseñar una prenda</button>${S.orders.length ? ordersHtml() : ''}`;
+    return;
+  }
+  $('#cartBody').innerHTML = `
+    ${T.items.map(({ it, pr }) => `<div class="card citem">
+      <div class="crow"><img src="${it.snap}" alt=""><div class="cinfo"><b>${GNAME(it.piece.garment)}</b><span class="muted tiny">${styleById(it.piece.style).name} · ${pr.material.name}</span>
+        <span class="tiny"><i class="dot" style="background:${it.piece.color}"></i>${[isTop(it.piece.garment) ? LBL[it.piece.sleeve] : (it.piece.garment === 'pant' || it.piece.garment === 'jogger' ? LBL[it.piece.pantFit] : LBL[it.piece.length]), 'ajuste ' + it.piece.fit].filter(Boolean).join(' · ')}</span>
+        <b class="cprice">${soles(pr.total)}</b></div><button class="icon rm" data-rm="${it.id}" title="Quitar">✕</button></div>
+      <details><summary>¿Cómo se calcula este precio?</summary>
+        <table class="otable">
+          <tr><td>Tela: ${pr.meters} m × ${soles(FABRIC_PRICE[pr.material.key] || 30)}</td><td>${soles(pr.fabric)}</td></tr>
+          <tr><td>Avíos (${pr.trims.map(t => t[0].toLowerCase()).join(', ')})</td><td>${soles(pr.trimCost)}</td></tr>
+          <tr><td>Confección: ${pr.hours} h × ${soles(LABOR_RATE)}</td><td>${soles(pr.labor)}</td></tr>
+          <tr><td>Patronaje a tu medida</td><td>${soles(pr.pattern)}</td></tr>
+          <tr><td>Margen del taller (30 %)</td><td>${soles(pr.margin)}</td></tr>
+          <tr><td>IGV (${IGV * 100} %)</td><td>${soles(pr.igv)}</td></tr>
+          <tr><td><b>Precio final</b></td><td>${soles(pr.total)}</td></tr>
+        </table>
+        <div class="mkt"><b class="tiny">Análisis de mercado · ${GNAME(it.piece.garment)}</b>
+          ${[['Producción en serie (Gamarra)', pr.market.serie], ['Tienda por departamento', pr.market.tienda], ['Hecho a medida (sastrería)', pr.market.medida]].map(([l, [a, b]]) => `<div class="mrow"><span>${l}</span><span>${soles(a)} – ${soles(b)}</span></div>`).join('')}
+          ${marketBar(pr)}
+          <p class="tiny muted">Tu prenda está ${pr.position}. Pagas un poco más que en una tienda, pero compras una sola prenda que te queda a la primera.</p>
+        </div>
+      </details>
+    </div>`).join('')}
+    <div class="card"><h3>Entrega</h3><div class="chips" id="shipChips">${Object.entries(SHIPPING).map(([k, [l, v]]) => `<button class="chip${ship === k ? ' on' : ''}" data-v="${k}">${l}${v ? ' · ' + soles(v) : ' · gratis'}</button>`).join('')}</div></div>
+    <div class="card"><table class="otable">
+      <tr><td>Subtotal (${T.items.length} ${T.items.length === 1 ? 'prenda' : 'prendas'}, IGV incluido)</td><td>${soles(T.sub)}</td></tr>
+      <tr><td>${SHIPPING[ship][0]}</td><td>${T.sh ? soles(T.sh) : 'Gratis'}</td></tr>
+      <tr class="tot"><td>Total</td><td>${soles(T.total)}</td></tr></table>
+      <p class="tiny muted">Precios estimados con costos referenciales de tela, avíos y mano de obra en Perú. El taller confirma el precio final antes de cobrar.</p></div>
+    <button class="btn primary" id="buyBtn">Comprar · ${soles(T.total)}</button>
+    <details class="card src"><summary class="tiny">Fuentes del análisis de mercado</summary><ul class="tiny">${MARKET_SOURCES.map(([t, u]) => `<li><a href="${u}" target="_blank" rel="noopener">${t}</a></li>`).join('')}</ul></details>
+    ${S.orders.length ? ordersHtml() : ''}`;
+  $$('#cartBody [data-rm]').forEach(b => b.onclick = () => { S.cart = S.cart.filter(x => x.id !== b.dataset.rm); save(); renderCart(); });
+  chipGroup($('#shipChips'), { value: ship, onChange: v => { ship = v; renderCart(); } });
+  $('#buyBtn').onclick = checkout;
+}
+function marketBar(pr) {
+  const lo = pr.market.serie[0], hi = Math.max(pr.market.medida[1], pr.total) * 1.05, pc = (v) => ((v - lo) / (hi - lo) * 100).toFixed(1);
+  const seg = (r, c) => `<i style="left:${pc(r[0])}%;width:${(pc(r[1]) - pc(r[0])).toFixed(1)}%;background:${c}"></i>`;
+  return `<div class="mbar">${seg(pr.market.serie, '#3a3a40')}${seg(pr.market.tienda, '#6e6e75')}${seg(pr.market.medida, '#b8b8bd')}<b style="left:${pc(pr.total)}%"></b></div>
+    <div class="mleg tiny"><span><i style="background:#3a3a40"></i>Serie</span><span><i style="background:#6e6e75"></i>Tienda</span><span><i style="background:#b8b8bd"></i>A medida</span><span><i class="you"></i>Tu prenda</span></div>`;
+}
+function ordersHtml() {
+  return `<div class="card"><h3>Mis pedidos</h3>${S.orders.slice().reverse().filter(o => o.code).map(o => `<div class="mrow"><span>${o.code} · ${new Date(o.date).toLocaleDateString('es-PE')}</span><span>${soles(o.total)}</span></div>`).join('') || '<p class="muted tiny">Aún no tienes pedidos.</p>'}</div>`;
+}
+function checkout() {
+  const T = cartTotals();
+  sheet(`<h2>Finalizar compra</h2>
+    <label class="field"><span>Nombre</span><input id="ckName" type="text" value="${esc(S.name || '')}" autocomplete="name"></label>
+    <label class="field"><span>Celular</span><input id="ckPhone" type="tel" inputmode="tel" placeholder="9XX XXX XXX" autocomplete="tel"></label>
+    ${ship !== 'recojo' ? `<label class="field"><span>Dirección de entrega</span><input id="ckAddr" type="text" placeholder="Calle, número, distrito" autocomplete="street-address"></label>` : ''}
+    <div class="field"><span>Forma de pago</span><div id="ckPay">${chips([['yape', 'Yape / Plin'], ['transfer', 'Transferencia'], ['card', 'Tarjeta (link de pago)'], ['cash', 'Efectivo al recoger']])}</div></div>
+    <div class="card"><table class="otable"><tr class="tot"><td>Total a pagar</td><td>${soles(T.total)}</td></tr></table>
+    <p class="tiny muted">Pagas el 50 % para iniciar la confección y el resto en la prueba final. El taller te confirmará el precio y te enviará los datos de pago por WhatsApp.</p></div>
+    <button class="btn primary" id="ckOk">Confirmar pedido</button>`, (el) => {
+    let pay = 'yape'; chipGroup(el.querySelector('#ckPay .chips'), { value: pay, onChange: v => pay = v });
+    el.querySelector('#ckOk').onclick = () => {
+      const name = el.querySelector('#ckName').value.trim(), phone = el.querySelector('#ckPhone').value.replace(/\D/g, ''), addr = el.querySelector('#ckAddr')?.value.trim() || '';
+      if (!name) return toast('Escribe tu nombre');
+      if (phone.length < 9) return toast('Escribe un celular válido');
+      if (ship !== 'recojo' && !addr) return toast('Escribe la dirección de entrega');
+      const code = 'UNK-' + Date.now().toString(36).toUpperCase().slice(-6);
+      const payL = { yape: 'Yape / Plin', transfer: 'Transferencia', card: 'Tarjeta (link de pago)', cash: 'Efectivo al recoger' }[pay];
+      const lines = T.items.map(({ it, pr }) => `- ${GNAME(it.piece.garment)} (${styleById(it.piece.style).name}, ${pr.material.name}, color ${it.piece.color}): ${soles(pr.total)}`).join('\n');
+      const text = `PEDIDO ${code} · UNIK\nCliente: ${name} · ${phone}\nEntrega: ${SHIPPING[ship][0]}${addr ? ' · ' + addr : ''}\nPago: ${payL}\n\n${lines}\nEnvío: ${T.sh ? soles(T.sh) : 'gratis'}\nTOTAL: ${soles(T.total)}\n\n` + orderText(T.items.map(({ it }) => pieceInfo(it.piece)));
+      S.orders.push({ code, date: new Date().toISOString(), total: T.total, text, name, phone, ship, pay });
+      S.name = S.name || name; S.cart = []; save(); updateBadge();
+      sheet(`<div class="center-card"><div class="big-ico">✓</div><h2>¡Pedido ${code} registrado!</h2>
+        <p class="muted">Total ${soles(T.total)}. Envíalo al taller para que confirme el precio, coordine el pago y agende tu primera prueba.</p></div>
+        <a class="btn primary" id="ckWa" href="https://wa.me/?text=${encodeURIComponent(text)}" target="_blank" rel="noopener">Enviar pedido por WhatsApp</a>
+        <button class="btn ghost" id="ckCopy">Copiar pedido</button>
+        <button class="btn ghost" id="ckClose">Listo</button>`, (e2) => {
+        e2.querySelector('#ckCopy').onclick = async () => { try { await navigator.clipboard.writeText(text); toast('Pedido copiado'); } catch { } };
+        e2.querySelector('#ckClose').onclick = () => { closeSheet(); renderCart(); };
+      });
+    };
+  });
+}
+updateBadge();
 function orderText(P) {
   let t = `FICHA DE CONFECCIÓN · UNIK\nCliente: ${S.name || '—'} · Postura: ${S.posture === 'seat' ? 'sentado/a' : 'de pie'}\n\nMEDIDAS DEL CUERPO\n` + M_LABELS.map(([k, l]) => `- ${l}: ${Math.round(S.m[k])} cm`).join('\n');
   P.forEach((x, i) => {
@@ -527,4 +630,4 @@ function buildPrint(P, snap) {
 }
 
 // exponer para pruebas
-window.__unik = { S, show, selectLook, STYLES, processScan, genThumbs, snap: (a) => getViewer().snapshot(600, 900, a) };
+window.__unik = { S, show, selectLook, STYLES, processScan, genThumbs, checkout, snap: (a) => getViewer().snapshot(600, 900, a) };
