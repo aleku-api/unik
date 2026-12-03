@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
+<meta name="theme-color" content="#0b0b0c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Unik · Ropa a tu medida</title>
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="styles.css">
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+}}
+</script>
+</head>
+<body>
+<div id="app">
+
+  <!-- SPLASH -->
+  <section id="splash" class="screen show">
+    <img src="logo.png" alt="Unik" class="splash-logo">
+  </section>
+
+  <!-- INICIO -->
+  <section id="home" class="screen">
+    <div class="wrap center">
+      <img src="logo.png" alt="Unik" class="home-logo">
+      <h1>Tu ropa,<br>a tu medida.</h1>
+      <p class="muted">Escanea tu cuerpo en 3D, diseña tu prenda y pide solo lo que de verdad te queda. Menos compras de prueba, menos ropa olvidada.</p>
+      <ol class="steps">
+        <li><b>1</b><span>Escaneo 3D con la cámara</span></li>
+        <li><b>2</b><span>Eliges tu diseño y recibes recomendaciones</span></li>
+        <li><b>3</b><span>Te ves con distintos estilos</span></li>
+        <li><b>4</b><span>Ficha de confección con medidas y materiales</span></li>
+      </ol>
+      <button class="btn primary" data-go="setup">Comenzar escaneo</button>
+      <button class="btn ghost" data-go="manual">Ingresar medidas a mano</button>
+      <button class="link" id="demoBtn">Probar con un cuerpo de ejemplo</button>
+      <p class="tiny muted">🔒 Todo se procesa en tu teléfono. Ninguna imagen se guarda ni se envía.</p>
+    </div>
+  </section>
+
+  <!-- PREPARACION -->
+  <section id="setup" class="screen">
+    <header class="top"><button class="back" data-go="home">‹</button><span>Antes de escanear</span><i></i></header>
+    <div class="wrap">
+      <label class="field"><span>¿Cómo te llamamos? <em>(opcional)</em></span><input id="name" type="text" placeholder="Tu nombre" autocomplete="given-name"></label>
+      <label class="field"><span>Tu estatura (cm)</span><input id="height" type="number" inputmode="numeric" min="60" max="230" placeholder="Ej. 165"></label>
+      <p class="hint">Si estás en silla de ruedas o no la conoces con exactitud, escribe un aproximado; luego podrás corregir cada medida.</p>
+      <div class="field"><span>¿Cómo prefieres escanearte?</span>
+        <div class="chips" id="postureChips">
+          <button class="chip on" data-v="stand">De pie</button>
+          <button class="chip" data-v="seat">Sentado/a o en silla de ruedas</button>
+        </div>
+      </div>
+      <div class="card tips">
+        <h3>Para un buen escaneo</h3>
+        <ul>
+          <li>Apoya el celular a la altura de tu cintura, a unos 2 a 3 metros.</li>
+          <li>Usa ropa ajustada y un fondo despejado, con buena luz.</li>
+          <li>Separa un poco los brazos del cuerpo, si te es posible.</li>
+          <li>Te guiaremos con la voz: primero de frente y luego de costado.</li>
+        </ul>
+      </div>
+      <button class="btn primary" id="toScan">Abrir cámara</button>
+    </div>
+  </section>
+
+  <!-- ESCANEO -->
+  <section id="scan" class="screen dark">
+    <div class="cam">
+      <video id="video" playsinline muted></video>
+      <canvas id="overlay"></canvas>
+      <div class="frame"></div>
+    </div>
+    <header class="top floating"><button class="back" id="scanBack">‹</button><span id="scanStep">Escaneo 3D</span><button class="icon" id="flipCam" title="Cambiar cámara">⟲</button></header>
+    <div class="scan-ui">
+      <div id="countdown"></div>
+      <p id="scanMsg">Cargando el detector de cuerpo…</p>
+      <div class="bar"><i id="scanProg"></i></div>
+      <div class="row">
+        <button class="btn primary" id="scanStart" disabled>Iniciar</button>
+        <button class="btn ghost small" id="skipSide" hidden>Omitir vista lateral</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- PREGUNTAS DE ADAPTACIÓN -->
+  <section id="check" class="screen">
+    <header class="top"><i></i><span>Un momento</span><i></i></header>
+    <div class="wrap" id="checkBody"></div>
+  </section>
+
+  <!-- MEDIDAS MANUALES -->
+  <section id="manual" class="screen">
+    <header class="top"><button class="back" data-go="home">‹</button><span>Tus medidas</span><i></i></header>
+    <div class="wrap">
+      <p class="muted">Usa una cinta métrica. Si no tienes alguna medida, déjala como está: la estimamos a partir de tu estatura.</p>
+      <div id="manualForm" class="grid2"></div>
+      <div class="field"><span>Postura</span>
+        <div class="chips" id="postureChips2">
+          <button class="chip on" data-v="stand">De pie</button>
+          <button class="chip" data-v="seat">Sentado/a o en silla de ruedas</button>
+        </div>
+      </div>
+      <button class="btn ghost" id="openNeeds">Adaptaciones y extremidades</button>
+      <button class="btn primary" id="saveManual">Crear mi modelo 3D</button>
+    </div>
+  </section>
+
+  <!-- CUERPO -->
+  <section id="body" class="screen tabbed">
+    <header class="top"><img src="logo.png" class="mini-logo" alt="Unik"><span>Tu cuerpo en 3D</span><button class="icon" id="rescan" title="Repetir escaneo">↻</button></header>
+    <div class="viewer" id="bodyViewer"><span class="drag-hint">Arrastra para girar</span></div>
+    <div class="wrap">
+      <div class="card" id="silCard"></div>
+      <div class="card"><div class="card-h"><h3>Medidas estimadas</h3><button class="link" id="editM">Editar</button></div>
+        <div id="mTable" class="mtable"></div>
+        <p class="tiny muted">Medidas aproximadas (±3 cm). Antes de confeccionar, confírmalas con cinta métrica.</p>
+      </div>
+      <button class="btn ghost" id="openNeeds2">Adaptaciones y extremidades</button>
+      <button class="btn primary" data-go="design">Diseñar mi prenda</button>
+    </div>
+  </section>
+
+  <!-- DISEÑO -->
+  <section id="design" class="screen tabbed">
+    <header class="top"><img src="logo.png" class="mini-logo" alt="Unik"><span>¿Qué te gustaría usar?</span><i></i></header>
+    <div class="wrap" id="designForm"></div>
+  </section>
+
+  <!-- RECOMENDACIONES -->
+  <section id="reco" class="screen tabbed">
+    <header class="top"><button class="back" data-go="design">‹</button><span>Recomendaciones</span><i></i></header>
+    <div class="wrap" id="recoBody"></div>
+  </section>
+
+  <!-- PROBADOR -->
+  <section id="fit" class="screen tabbed">
+    <header class="top"><img src="logo.png" class="mini-logo" alt="Unik"><span>Probador 3D</span><i></i></header>
+    <div class="viewer" id="fitViewer"><span class="drag-hint">Arrastra para girar</span></div>
+    <div class="wrap">
+      <div class="looks" id="looks"></div>
+      <div class="card" id="lookInfo"></div>
+      <div class="field"><span>Color de la prenda superior</span><div class="swatches" id="swTop"></div></div>
+      <div class="field"><span>Color de la prenda inferior</span><div class="swatches" id="swBottom"></div></div>
+      <button class="btn ghost" id="compareBtn">Comparar todos los estilos</button>
+      <div class="compare" id="compare"></div>
+      <button class="btn primary" id="chooseLook">Elegir este estilo</button>
+    </div>
+  </section>
+
+  <!-- FICHA -->
+  <section id="order" class="screen tabbed">
+    <header class="top"><img src="logo.png" class="mini-logo" alt="Unik"><span>Ficha de confección</span><i></i></header>
+    <div class="wrap" id="orderBody"></div>
+  </section>
+
+  <!-- MODAL -->
+  <div id="sheet" class="sheet"><div class="sheet-in" id="sheetIn"></div></div>
+  <div id="toast"></div>
+
+  <nav id="tabs" hidden>
+    <button data-go="body"><i>◎</i>Cuerpo</button>
+    <button data-go="design"><i>✎</i>Diseño</button>
+    <button data-go="fit"><i>◇</i>Probador</button>
+    <button data-go="order"><i>▤</i>Ficha</button>
+  </nav>
+</div>
+
+<div id="print"></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

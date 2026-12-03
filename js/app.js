@@ -1,0 +1,460 @@
+// Unik · App principal
+import { Viewer, buildRig } from './avatar.js';
+import { Scanner, loadDetector, measureFront, measureSide } from './scan.js';
+import { completeMeasures, M_LABELS, recommendations, garmentSpecs, pickMaterial, GARMENT_LIST, silhouette, MATERIALS } from './reco.js';
+
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+/* ---------- estado ---------- */
+const DEF_DESIGN = { garment: 'polo', style: 'minimal', fit: 'regular', sleeve: 'short', length: 'hip', pantFit: 'straight', climate: 'templado', priority: ['comodidad'], color: '#f2f2f2', pattern: 'liso', owned: '0', notes: '' };
+let S = load() || { name: '', height: null, posture: 'stand', m: null, limbs: { la: 'full', ra: 'full', ll: 'full', rl: 'full' }, needs: [], design: { ...DEF_DESIGN }, outfit: null, lookId: 'mine', orders: [] };
+function load() { try { return JSON.parse(localStorage.getItem('unik') || 'null'); } catch { return null; } }
+function save() { localStorage.setItem('unik', JSON.stringify(S)); }
+const needsSet = () => new Set(S.needs);
+
+/* ---------- navegación ---------- */
+let viewer = null;
+function getViewer() { return viewer || (viewer = new Viewer()); }
+function show(id) {
+  $$('.screen').forEach(s => s.classList.toggle('show', s.id === id));
+  const tabbed = ['body', 'design', 'reco', 'fit', 'order'].includes(id);
+  $('#tabs').hidden = !tabbed;
+  $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.go === id || (id === 'reco' && b.dataset.go === 'design')));
+  if (id !== 'scan' && scanner) { scanner.stop(); scanning = false; }
+  if (id === 'body') renderBody();
+  if (id === 'design') renderDesign();
+  if (id === 'reco') renderReco();
+  if (id === 'fit') renderFit();
+  if (id === 'order') renderOrder();
+  if (id === 'manual') renderManual();
+  $('#' + id).scrollTop = 0;
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-go]'); if (!b) return;
+  const id = b.dataset.go;
+  if (['body', 'design', 'fit', 'order'].includes(id) && !S.m) { toast('Primero crea tu modelo 3D'); return show('home'); }
+  show(id);
+});
+function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('show'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('show'), 2600); }
+function sheet(html, onMount) { $('#sheetIn').innerHTML = html; $('#sheet').classList.add('show'); onMount && onMount($('#sheetIn')); }
+function closeSheet() { $('#sheet').classList.remove('show'); }
+$('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeSheet(); });
+function chipGroup(el, { multi = false, value, onChange }) {
+  const btns = [...el.querySelectorAll('.chip')];
+  const set = (v) => btns.forEach(b => b.classList.toggle('on', multi ? v.includes(b.dataset.v) : b.dataset.v === v));
+  if (value !== undefined) set(value);
+  btns.forEach(b => b.onclick = () => {
+    if (multi) { const cur = btns.filter(x => x.classList.contains('on')).map(x => x.dataset.v); const i = cur.indexOf(b.dataset.v); i >= 0 ? cur.splice(i, 1) : cur.push(b.dataset.v); set(cur); onChange && onChange(cur); }
+    else { set(b.dataset.v); onChange && onChange(b.dataset.v); }
+  });
+}
+const chips = (opts, multi) => `<div class="chips"${multi ? ' data-multi' : ''}>${opts.map(([v, l]) => `<button class="chip" data-v="${v}">${l}</button>`).join('')}</div>`;
+function speak(t) { try { const u = new SpeechSynthesisUtterance(t); u.lang = 'es-ES'; u.rate = 1.02; speechSynthesis.cancel(); speechSynthesis.speak(u); } catch { } }
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+/* ---------- inicio ---------- */
+setTimeout(() => show('home'), 1500);
+if (S.m) {
+  const b = document.createElement('button'); b.className = 'btn ghost'; b.textContent = 'Ver mi modelo guardado';
+  b.onclick = () => show('body'); $('#home .btn.primary').after(b);
+}
+$('#demoBtn').onclick = () => {
+  S.name = 'Demo'; S.height = 165; S.posture = 'stand'; S.limbs = { la: 'full', ra: 'full', ll: 'full', rl: 'full' }; S.needs = [];
+  S.m = completeMeasures({ height: 165, shoulderW: 40, chestW: 31, chestD: 23, waistW: 27, waistD: 20, hipW: 35, hipD: 25, torsoLen: 48, armLen: 56, legLen: 79 });
+  S.outfit = null; save(); toast('Modelo de ejemplo creado'); show('body');
+};
+
+/* ---------- preparación ---------- */
+$('#name').value = S.name || ''; if (S.height) $('#height').value = S.height;
+chipGroup($('#postureChips'), { value: S.posture, onChange: v => { S.posture = v; save(); } });
+$('#toScan').onclick = () => {
+  const h = Number($('#height').value);
+  if (!(h >= 60 && h <= 230)) { toast('Escribe tu estatura en centímetros'); $('#height').focus(); return; }
+  S.height = h; S.name = $('#name').value.trim(); save();
+  show('scan'); startScan();
+};
+
+/* ---------- escaneo ---------- */
+let scanner = null, scanning = false, skipSide = false;
+async function startScan() {
+  scanner = scanner || new Scanner($('#video'), $('#overlay'));
+  $('#scanStart').disabled = true; $('#scanProg').style.width = '0';
+  $('#scanStep').textContent = 'Escaneo 3D'; $('#scanMsg').textContent = 'Abriendo la cámara…';
+  try { await scanner.start(); }
+  catch (e) {
+    toast('No pudimos abrir la cámara'); $('#scanMsg').innerHTML = 'Permite el acceso a la cámara (la app debe abrirse con <b>https</b>), o ingresa tus medidas a mano.';
+    return;
+  }
+  $('#scanMsg').textContent = 'Cargando el detector de cuerpo…';
+  try { await loadDetector(); } catch (e) { $('#scanMsg').textContent = 'No se pudo cargar el detector. Revisa tu conexión a internet.'; return; }
+  $('#scanStart').disabled = false;
+  guide();
+}
+function guide() {
+  if (!scanner || !scanner.running) return;
+  if (!scanning) { const f = scanner.framing(S.posture); $('#scanMsg').textContent = f.msg; $('.frame').classList.toggle('ok', f.ok && !f.partial); }
+  setTimeout(guide, 350);
+}
+$('#scanBack').onclick = () => show('setup');
+$('#flipCam').onclick = async () => { try { await scanner.flip(); } catch { toast('No hay otra cámara disponible'); } };
+$('#skipSide').onclick = () => { skipSide = true; };
+async function countdown(n) {
+  const el = $('#countdown');
+  for (let i = n; i > 0; i--) { el.textContent = i; el.classList.add('show'); await sleep(900); if (skipSide) break; }
+  el.classList.remove('show');
+}
+$('#scanStart').onclick = async () => {
+  const fr = scanner.framing(S.posture);
+  if (!fr.ok) { toast(fr.msg); return; }
+  scanning = true; skipSide = false; $('#scanStart').disabled = true;
+  // 1) frente
+  $('#scanStep').textContent = 'Paso 1 de 2 · De frente';
+  $('#scanMsg').textContent = 'Mira a la cámara, brazos un poco separados.';
+  speak('Mira a la cámara y quédate quieto un momento.');
+  await countdown(3);
+  $('#scanMsg').textContent = 'Escaneando… no te muevas';
+  const front = await scanner.capture(24, p => $('#scanProg').style.width = (p * 50) + '%');
+  const F = measureFront(front, S.height, S.posture);
+  // 2) costado
+  let SD = null;
+  $('#scanStep').textContent = 'Paso 2 de 2 · De costado';
+  $('#scanMsg').textContent = 'Gira hacia tu derecha y quédate de costado.';
+  $('#skipSide').hidden = false;
+  speak('Muy bien. Ahora gira hacia tu derecha y quédate de costado.');
+  await countdown(5);
+  if (!skipSide) {
+    $('#scanMsg').textContent = 'Escaneando de costado…';
+    const side = await Promise.race([scanner.capture(18, p => $('#scanProg').style.width = (50 + p * 50) + '%'), sleep(9000).then(() => null)]);
+    if (side && side.length) SD = measureSide(side, S.height, S.posture, F.scale);
+  }
+  scanner.collect = null;
+  $('#skipSide').hidden = true; $('#scanProg').style.width = '100%';
+  speak('¡Listo! Estamos creando tu modelo en tres dimensiones.');
+  scanning = false; scanner.stop();
+  processScan(F, SD);
+};
+
+function processScan(F, SD) {
+  const p = F.presence, good = (v) => v >= 0.55, low = (v) => !(v >= 0.42);
+  const raw = { height: S.height, shoulderW: F.shoulderW, chestW: F.chestW, waistW: F.waistW, hipW: F.hipW, torsoLen: F.torsoLen };
+  raw.armLen = Math.max(good(p.la) ? F.armL : 0, good(p.ra) ? F.armR : 0) || NaN;
+  raw.legLen = Math.max(good(p.ll) ? F.legL : 0, good(p.rl) ? F.legR : 0) || NaN;
+  const ok = (v) => Number.isFinite(v) && v > 0;
+  raw.chestD = SD && ok(SD.chestD) ? SD.chestD : raw.chestW * 0.74;
+  raw.waistD = SD && ok(SD.waistD) ? SD.waistD : raw.waistW * 0.76;
+  raw.hipD = SD && ok(SD.hipD) ? SD.hipD : raw.hipW * 0.72;
+  S.m = completeMeasures(raw); S.outfit = null; save();
+  // preguntas respetuosas solo si detectamos algo que conviene confirmar
+  const Q = [];
+  const side = { la: 'brazo izquierdo', ra: 'brazo derecho', ll: 'pierna izquierda', rl: 'pierna derecha' };
+  if (low(p.la) && good(p.ra)) Q.push({ type: 'limb', k: 'la' });
+  if (low(p.ra) && good(p.la)) Q.push({ type: 'limb', k: 'ra' });
+  if (S.posture === 'stand') {
+    if (low(p.ll) && low(p.rl)) Q.push({ type: 'legs' });
+    else { if (low(p.ll) && good(p.rl)) Q.push({ type: 'limb', k: 'll' }); if (low(p.rl) && good(p.ll)) Q.push({ type: 'limb', k: 'rl' }); }
+  }
+  if (S.m.waistC / S.m.height > 0.58 || S.posture === 'seat') Q.push({ type: 'comfort' });
+  if (!Q.length) { toast('¡Tu modelo 3D está listo!'); return show('body'); }
+  askQuestions(Q, side);
+}
+
+/* ---------- preguntas de adaptación (tono amable, sin suposiciones) ---------- */
+function askQuestions(Q, side) {
+  let i = 0;
+  const next = () => {
+    if (i >= Q.length) { save(); toast('¡Gracias! Tu modelo 3D está listo'); return show('body'); }
+    const q = Q[i++], box = $('#checkBody');
+    if (q.type === 'limb') {
+      box.innerHTML = `<h2>Una pregunta rápida</h2>
+        <p class="muted">No logramos ver con claridad tu <b>${side[q.k]}</b>. A veces pasa por la luz o el encuadre. Si nos cuentas un poco más, adaptaremos tu ropa a ti. Responder es opcional.</p>
+        <div class="card">${['retry|Estaba fuera de cuadro, quiero repetir', 'none|No tengo esa extremidad', 'partial|Tengo parte de la extremidad', 'prosthesis|Uso prótesis', 'skip|Prefiero no responder'].map(o => { const [v, l] = o.split('|'); return `<button class="btn ghost" data-a="${v}">${l}</button>`; }).join('')}</div>`;
+      box.querySelectorAll('[data-a]').forEach(b => b.onclick = () => {
+        const a = b.dataset.a;
+        if (a === 'retry') { show('scan'); return startScan(); }
+        if (a !== 'skip') S.limbs[q.k] = a;
+        next();
+      });
+    } else if (q.type === 'legs') {
+      box.innerHTML = `<h2>Una pregunta rápida</h2>
+        <p class="muted">No vimos tus piernas en el escaneo. Puede ser por el encuadre. Cuéntanos qué se ajusta mejor a ti para crear tu modelo correctamente:</p>
+        <div class="card">
+          <button class="btn ghost" data-a="retry">Quedé fuera de cuadro, quiero repetir</button>
+          <button class="btn ghost" data-a="seat">Estoy sentado/a o uso silla de ruedas</button>
+          <button class="btn ghost" data-a="limbs">No tengo una o ambas piernas, o uso prótesis</button>
+          <button class="btn ghost" data-a="skip">Prefiero no responder</button>
+        </div>`;
+      box.querySelectorAll('[data-a]').forEach(b => b.onclick = () => {
+        const a = b.dataset.a;
+        if (a === 'retry') { show('scan'); return startScan(); }
+        if (a === 'seat') { S.posture = 'seat'; S.needs = [...new Set([...S.needs, 'silla'])]; if (!Q.some(x => x.type === 'comfort')) Q.push({ type: 'comfort' }); }
+        if (a === 'limbs') { openNeeds(() => next()); return; }
+        next();
+      });
+    } else if (q.type === 'comfort') {
+      box.innerHTML = `<h2>Hagamos tu ropa más cómoda</h2>
+        <p class="muted">Queremos que lo que pidas te quede bien y sea fácil de usar. ¿Te gustaría que tengamos en cuenta alguna de estas opciones? Puedes elegir varias o ninguna.</p>
+        <div class="card" id="cq">${chips(NEEDS, true)}</div>
+        <button class="btn primary" id="cqOk">Continuar</button>
+        <button class="link" id="cqNo">Ninguna por ahora</button>`;
+      chipGroup(box.querySelector('#cq .chips'), { multi: true, value: S.needs, onChange: v => S.needs = v });
+      box.querySelector('#cqOk').onclick = next; box.querySelector('#cqNo').onclick = next;
+    }
+    show('check');
+  };
+  next();
+}
+const NEEDS = [['comodidad', 'Máxima comodidad'], ['facil', 'Prendas fáciles de poner'], ['movilidad', 'Movilidad reducida'], ['silla', 'Uso silla de ruedas'], ['piel', 'Piel sensible']];
+
+/* ---------- adaptaciones y extremidades ---------- */
+function openNeeds(after) {
+  const L = [['la', 'Brazo izquierdo'], ['ra', 'Brazo derecho'], ['ll', 'Pierna izquierda'], ['rl', 'Pierna derecha']];
+  const opts = [['full', 'Completa'], ['partial', 'Parcial'], ['none', 'No tengo'], ['prosthesis', 'Prótesis']];
+  sheet(`<h2>Adaptaciones</h2>
+    <p class="muted tiny">Esta información solo se usa para adaptar tu modelo y tu ropa. Se guarda únicamente en tu teléfono.</p>
+    ${L.map(([k, l]) => `<div class="limb" data-k="${k}"><span>${l}</span>${chips(opts)}</div>`).join('')}
+    <div class="limb"><span>Postura del modelo</span><div id="np">${chips([['stand', 'De pie'], ['seat', 'Sentado/a']])}</div></div>
+    <div class="limb"><span>Necesidades</span><div id="nn">${chips(NEEDS, true)}</div></div>
+    <button class="btn primary" id="nOk">Guardar</button>`, (el) => {
+    el.querySelectorAll('.limb[data-k]').forEach(d => chipGroup(d.querySelector('.chips'), { value: S.limbs[d.dataset.k], onChange: v => S.limbs[d.dataset.k] = v }));
+    chipGroup(el.querySelector('#np .chips'), { value: S.posture, onChange: v => S.posture = v });
+    chipGroup(el.querySelector('#nn .chips'), { multi: true, value: S.needs, onChange: v => S.needs = v });
+    el.querySelector('#nOk').onclick = () => { save(); closeSheet(); toast('Adaptaciones guardadas'); if (after) after(); else if ($('#body').classList.contains('show')) renderBody(); };
+  });
+}
+$('#openNeeds').onclick = () => openNeeds();
+$('#openNeeds2').onclick = () => openNeeds();
+$('#rescan').onclick = () => show('setup');
+
+/* ---------- medidas manuales ---------- */
+const MAN_FIELDS = [['height', 'Estatura'], ['shoulderW', 'Ancho de hombros'], ['chestC', 'Contorno de pecho'], ['waistC', 'Contorno de cintura'], ['hipC', 'Contorno de cadera'], ['torsoLen', 'Hombro a cadera'], ['armLen', 'Largo de brazo'], ['legLen', 'Cadera a tobillo']];
+function renderManual() {
+  const m = S.m || completeMeasures({ height: S.height || 165 });
+  $('#manualForm').innerHTML = MAN_FIELDS.map(([k, l]) => `<label class="field"><span>${l} (cm)</span><input type="number" inputmode="decimal" data-k="${k}" value="${Math.round(m[k])}"></label>`).join('');
+  chipGroup($('#postureChips2'), { value: S.posture, onChange: v => S.posture = v });
+}
+function readManual(root) {
+  const raw = {}; root.querySelectorAll('input[data-k]').forEach(i => { const v = Number(i.value); if (v > 0) raw[i.dataset.k] = v; });
+  const prev = S.m;
+  // si se cambiaron contornos, recalculamos anchos a partir de ellos
+  if (prev) for (const k of ['chestC', 'waistC', 'hipC']) if (raw[k] === Math.round(prev[k])) { const w = k.replace('C', 'W'), d = k.replace('C', 'D'); raw[w] = prev[w]; raw[d] = prev[d]; }
+  return raw;
+}
+$('#saveManual').onclick = () => {
+  const raw = readManual($('#manualForm'));
+  if (!(raw.height >= 60)) return toast('Revisa tu estatura');
+  S.height = raw.height; S.m = completeMeasures(raw); S.outfit = null; save(); show('body');
+};
+
+/* ---------- cuerpo ---------- */
+function rig() { return buildRig(S.m, S.limbs, S.posture); }
+function renderBody() {
+  if (!S.m) return;
+  const v = getViewer(); v.mount($('#bodyViewer')); v.controls.autoRotate = true;
+  v.set(rig(), null);
+  const sil = silhouette(S.m);
+  $('#silCard').innerHTML = `<span class="tiny muted">${S.name ? esc(S.name) + ', tu' : 'Tu'} silueta</span><div class="sil-name">${sil.name}</div><p class="muted">${sil.desc}</p><div>${sil.tags.map(t => `<span class="tag">${t}</span>`).join('')}</div><p class="tiny muted">Todas las siluetas son válidas: esto solo nos ayuda a sugerir cortes.</p>`;
+  $('#mTable').innerHTML = M_LABELS.map(([k, l]) => `<span>${l}</span><span>${Math.round(S.m[k])} cm</span>`).join('');
+}
+$('#editM').onclick = () => {
+  sheet(`<h2>Editar medidas</h2><p class="muted tiny">Ajusta con cinta métrica para mayor precisión.</p><div class="grid2" id="em">${MAN_FIELDS.map(([k, l]) => `<label class="field"><span>${l} (cm)</span><input type="number" inputmode="decimal" data-k="${k}" value="${Math.round(S.m[k])}"></label>`).join('')}</div><button class="btn primary" id="emOk">Guardar</button>`, (el) => {
+    el.querySelector('#emOk').onclick = () => { const raw = readManual(el.querySelector('#em')); S.height = raw.height || S.height; S.m = completeMeasures(raw); save(); closeSheet(); renderBody(); toast('Medidas actualizadas'); };
+  });
+};
+
+/* ---------- diseño ---------- */
+const COLORS = ['#f2f2f2', '#d9d4cb', '#b8b8bd', '#6e6e75', '#2a2a2e', '#111113', '#1f2a44', '#3d4f3a', '#7a2e3a', '#c9a27e', '#e7c8cf', '#a9c4d9'];
+const isTop = (g) => ['polo', 'camisa', 'blusa', 'hoodie', 'blazer', 'dress'].includes(g);
+function renderDesign() {
+  const d = S.design;
+  const g = d.garment;
+  const lenOpts = g === 'dress' || g === 'skirt' ? [['mini', 'Mini'], ['knee', 'A la rodilla'], ['midi', 'Midi'], ['long', 'Largo']] : [['crop', 'Corto'], ['hip', 'A la cadera'], ['long', 'Largo']];
+  $('#designForm').innerHTML = `
+    <p class="muted">${S.name ? esc(S.name) + ', cuéntanos' : 'Cuéntanos'} qué prenda quieres. Usaremos tus medidas para que te quede a la primera.</p>
+    <div class="field"><span>Prenda</span><div id="dG">${chips(GARMENT_LIST.map(x => [x.id, x.name]))}</div></div>
+    <div class="field"><span>Estilo</span><div id="dS">${chips([['minimal', 'Minimal'], ['casual', 'Casual'], ['formal', 'Formal'], ['urbano', 'Urbano'], ['deportivo', 'Deportivo'], ['elegante', 'Elegante']])}</div></div>
+    <div class="field"><span>Ajuste</span><div id="dF">${chips([['ceñido', 'Ceñido'], ['regular', 'Regular'], ['holgado', 'Holgado']])}</div></div>
+    ${isTop(g) ? `<div class="field"><span>Manga</span><div id="dM">${chips([['none', 'Sin manga'], ['short', 'Corta'], ['3q', '3/4'], ['long', 'Larga']])}</div></div>` : ''}
+    ${g === 'pant' || g === 'jogger' ? `<div class="field"><span>Pierna</span><div id="dP">${chips([['slim', 'Slim'], ['straight', 'Recta'], ['wide', 'Ancha']])}</div></div>` : ''}
+    ${g !== 'pant' && g !== 'jogger' && g !== 'short' ? `<div class="field"><span>Largo</span><div id="dL">${chips(lenOpts)}</div></div>` : ''}
+    <div class="field"><span>¿Para qué clima?</span><div id="dC">${chips([['calor', 'Calor'], ['templado', 'Templado'], ['frio', 'Frío']])}</div></div>
+    <div class="field"><span>Lo más importante para ti</span><div id="dPr">${chips([['comodidad', 'Comodidad'], ['durabilidad', 'Durabilidad'], ['sostenible', 'Sostenible'], ['cuidado', 'Fácil cuidado']], true)}</div></div>
+    <div class="field"><span>Color</span><div class="swatches" id="dCol">${COLORS.map(c => `<button class="sw" data-c="${c}" style="background:${c}"></button>`).join('')}</div></div>
+    <div class="field"><span>Diseño de la tela</span><div id="dPt">${chips([['liso', 'Liso'], ['rayas', 'Rayas'], ['cuadros', 'Cuadros']])}</div></div>
+    <div class="field"><span>¿Cuántas prendas parecidas ya tienes?</span><div id="dO">${chips([['0', 'Ninguna'], ['1', '1 o 2'], ['3', '3 a 5'], ['6', 'Más de 5']])}</div></div>
+    <label class="field"><span>Detalles que quieras <em>(opcional)</em></span><textarea id="dN" rows="2" placeholder="Bolsillos, botones, bordado…">${esc(d.notes)}</textarea></label>
+    <button class="btn primary" id="dGo">Ver recomendaciones</button>`;
+  const upd = (k, rerender) => (v) => { d[k] = v; if (k === 'garment') { if (v === 'dress' || v === 'skirt') d.length = ['mini', 'knee', 'midi', 'long'].includes(d.length) ? d.length : 'midi'; else if (isTop(v)) d.length = ['crop', 'hip', 'long'].includes(d.length) ? d.length : 'hip'; } save(); if (rerender) renderDesign(); };
+  chipGroup($('#dG .chips'), { value: d.garment, onChange: upd('garment', true) });
+  chipGroup($('#dS .chips'), { value: d.style, onChange: upd('style') });
+  chipGroup($('#dF .chips'), { value: d.fit, onChange: upd('fit') });
+  if ($('#dM')) chipGroup($('#dM .chips'), { value: d.sleeve, onChange: upd('sleeve') });
+  if ($('#dP')) chipGroup($('#dP .chips'), { value: d.pantFit, onChange: upd('pantFit') });
+  if ($('#dL')) chipGroup($('#dL .chips'), { value: d.length, onChange: upd('length') });
+  chipGroup($('#dC .chips'), { value: d.climate, onChange: upd('climate') });
+  chipGroup($('#dPr .chips'), { multi: true, value: d.priority, onChange: upd('priority') });
+  chipGroup($('#dPt .chips'), { value: d.pattern, onChange: upd('pattern') });
+  chipGroup($('#dO .chips'), { value: d.owned, onChange: upd('owned') });
+  $$('#dCol .sw').forEach(b => { b.classList.toggle('on', b.dataset.c === d.color); b.onclick = () => { d.color = b.dataset.c; save(); $$('#dCol .sw').forEach(x => x.classList.toggle('on', x === b)); }; });
+  $('#dN').oninput = (e) => { d.notes = e.target.value; save(); };
+  $('#dGo').onclick = () => { S.lookId = 'mine'; S.outfit = outfitFromDesign(d); save(); show('reco'); };
+}
+
+/* ---------- prenda -> avatar ---------- */
+const EASE = { 'ceñido': 1.02, regular: 1.06, holgado: 1.14 };
+function outfitFromDesign(d) {
+  const mat = pickMaterial(d, needsSet()), ease = EASE[d.fit] || 1.06;
+  const o = { colors: {}, fabrics: {}, patterns: {}, pieces: [] };
+  if (d.garment === 'dress') { o.top = { kind: 'dress', sleeve: d.sleeve, skirtLen: d.length, ease }; o.colors.top = d.color; o.fabrics.top = mat.look; o.patterns.top = d.pattern; o.pieces.push({ ...d }); return o; }
+  if (isTop(d.garment)) {
+    o.top = { kind: d.garment, sleeve: d.sleeve, length: d.length, ease }; o.colors.top = d.color; o.fabrics.top = mat.look; o.patterns.top = d.pattern; o.pieces.push({ ...d });
+    o.bottom = { kind: 'pant', fit: 'straight', ease: 1.05 }; o.colors.bottom = d.color === '#111113' || d.color === '#2a2a2e' ? '#b8b8bd' : '#1c1c1f'; o.fabrics.bottom = 'sastre';
+  } else {
+    o.bottom = { kind: d.garment, fit: d.pantFit, length: d.length, ease }; o.colors.bottom = d.color; o.fabrics.bottom = mat.look; o.patterns.bottom = d.pattern; o.pieces.push({ ...d });
+    o.top = { kind: 'polo', sleeve: 'short', length: 'hip', ease: 1.06 }; o.colors.top = d.color === '#f2f2f2' ? '#2a2a2e' : '#f2f2f2'; o.fabrics.top = 'algodon';
+  }
+  return o;
+}
+const LOOKS = [
+  { id: 'minimal', name: 'Minimal', style: 'minimal', desc: 'Polo de algodón pima y pantalón recto. Básicos que combinan con todo.', top: ['polo', 'short', 'hip', 'regular'], bottom: ['pant', 'straight'], colors: ['#f2f2f2', '#1c1c1f'], fab: ['algodon', 'sastre'] },
+  { id: 'formal', name: 'Formal', style: 'formal', desc: 'Blazer de lana fría y pantalón slim de gabardina.', top: ['blazer', 'long', 'hip', 'regular'], bottom: ['pant', 'slim'], colors: ['#2a2a2e', '#2a2a2e'], fab: ['sastre', 'sastre'] },
+  { id: 'urbano', name: 'Urbano', style: 'urbano', desc: 'Polera holgada de french terry y jogger con puño.', top: ['hoodie', 'long', 'long', 'holgado'], bottom: ['jogger', 'straight'], colors: ['#6e6e75', '#111113'], fab: ['algodon', 'algodon'] },
+  { id: 'casual', name: 'Casual', style: 'casual', desc: 'Camisa de lino y jean de pierna ancha.', top: ['camisa', 'short', 'hip', 'regular'], bottom: ['pant', 'wide'], colors: ['#a9c4d9', '#1f2a44'], fab: ['lino', 'denim'] },
+  { id: 'elegante', name: 'Elegante', style: 'elegante', desc: 'Vestido midi de tencel con caída fluida.', dress: ['3q', 'midi', 'regular'], colors: ['#7a2e3a'], fab: ['satin'] },
+  { id: 'falda', name: 'Clásico', style: 'casual', desc: 'Blusa de algodón orgánico y falda a la rodilla.', top: ['blusa', '3q', 'crop', 'regular'], bottom: ['skirt', null, 'knee'], colors: ['#f2f2f2', '#3d4f3a'], fab: ['algodon', 'sastre'] },
+  { id: 'deportivo', name: 'Deportivo', style: 'deportivo', desc: 'Polo técnico ceñido y short de tela reciclada.', top: ['polo', 'short', 'hip', 'ceñido'], bottom: ['short', null], colors: ['#111113', '#6e6e75'], fab: ['tecnico', 'tecnico'] },
+];
+function outfitFromLook(L) {
+  const o = { colors: {}, fabrics: {}, patterns: {}, pieces: [] };
+  if (L.dress) {
+    const [sleeve, len, fit] = L.dress; o.top = { kind: 'dress', sleeve, skirtLen: len, ease: EASE[fit] }; o.colors.top = L.colors[0]; o.fabrics.top = L.fab[0];
+    o.pieces.push({ ...S.design, garment: 'dress', sleeve, length: len, fit, style: L.style, color: L.colors[0], pattern: 'liso' });
+    return o;
+  }
+  const [tk, sl, tl, tf] = L.top, [bk, bf, bl] = L.bottom;
+  o.top = { kind: tk, sleeve: sl, length: tl, ease: EASE[tf] }; o.bottom = { kind: bk, fit: bf || 'straight', length: bl || 'knee', ease: bk === 'skirt' ? 1.06 : 1.05 };
+  o.colors = { top: L.colors[0], bottom: L.colors[1] }; o.fabrics = { top: L.fab[0], bottom: L.fab[1] };
+  o.pieces.push({ ...S.design, garment: tk, sleeve: sl, length: tl, fit: tf, style: L.style, color: L.colors[0], pattern: 'liso' });
+  o.pieces.push({ ...S.design, garment: bk, pantFit: bf || 'straight', length: bl || 'knee', fit: 'regular', style: L.style, color: L.colors[1], pattern: 'liso' });
+  return o;
+}
+
+/* ---------- recomendaciones ---------- */
+function renderReco() {
+  const d = S.design, R = recommendations(S.m, d, needsSet(), S.limbs, S.posture), mt = R.material;
+  const owned = Number(d.owned || 0);
+  $('#recoBody').innerHTML = `
+    <div class="card"><span class="tiny muted">Para tu ${R.sil.name.toLowerCase()}</span><h2>${GARMENT_LIST.find(x => x.id === d.garment).name} ${d.style}</h2><p class="muted">${R.sil.desc}</p></div>
+    ${owned >= 3 ? `<div class="card notice"><h3>♻ Antes de pedir</h3><p class="muted">Nos contaste que ya tienes ${owned >= 6 ? 'más de 5' : '3 a 5'} prendas parecidas. ¿Y si esta vez la diseñas en un color o corte que combine con lo que ya tienes? Así cada prenda se usa más.</p></div>` : ''}
+    ${R.sections.map(s => `<div class="card rsec"><h3><span>${s.icon}</span>${s.title}</h3><ul>${s.items.map(i => `<li>${i}</li>`).join('')}</ul></div>`).join('')}
+    <div class="card"><h3>🧵 Materiales recomendados</h3>
+      <div class="mat"><b>${mt.name}</b><div class="comp">${mt.comp}</div><p>${mt.why}</p><p>Cuidado: ${mt.care}</p><p>🌱 ${mt.eco}</p></div>
+      <div class="mat"><ul>${mt.extras.map(x => `<li>${x}</li>`).join('')}</ul></div>
+    </div>
+    <button class="btn primary" data-go="fit">Verme con la prenda en 3D</button>
+    <button class="btn ghost" data-go="order">Ir a la ficha de confección</button>`;
+}
+
+/* ---------- probador ---------- */
+function curOutfit() { return S.outfit || outfitFromDesign(S.design); }
+function renderFit() {
+  const v = getViewer(); v.mount($('#fitViewer'));
+  const looks = [{ id: 'mine', name: 'Mi diseño' }, ...LOOKS];
+  $('#looks').innerHTML = looks.map(l => `<button class="chip${S.lookId === l.id ? ' on' : ''}" data-l="${l.id}">${l.name}</button>`).join('');
+  $$('#looks .chip').forEach(b => b.onclick = () => { selectLook(b.dataset.l); });
+  drawFit();
+}
+function selectLook(id) {
+  S.lookId = id; S.outfit = id === 'mine' ? outfitFromDesign(S.design) : outfitFromLook(LOOKS.find(l => l.id === id)); save();
+  $$('#looks .chip').forEach(b => b.classList.toggle('on', b.dataset.l === id));
+  drawFit();
+}
+function drawFit() {
+  const o = curOutfit(); getViewer().set(rig(), o);
+  const L = LOOKS.find(l => l.id === S.lookId);
+  const mat = o.pieces.map(p => pickMaterial(p, needsSet()).name);
+  $('#lookInfo').innerHTML = `<h3>${L ? L.name : 'Mi diseño'}</h3><p class="muted">${L ? L.desc : 'La prenda que diseñaste, con tus medidas.'}</p><div>${[...new Set(mat)].map(m => `<span class="tag">${m}</span>`).join('')}</div>`;
+  const sw = (el, part) => {
+    el.innerHTML = COLORS.map(c => `<button class="sw${o.colors[part] === c ? ' on' : ''}" data-c="${c}" style="background:${c}"></button>`).join('');
+    el.querySelectorAll('.sw').forEach(b => b.onclick = () => {
+      o.colors[part] = b.dataset.c;
+      const piece = o.pieces.find(p => (part === 'top') === isTop(p.garment)); if (piece) piece.color = b.dataset.c;
+      S.outfit = o; save(); drawFit();
+    });
+  };
+  sw($('#swTop'), 'top'); $('#swBottom').parentElement.hidden = !o.bottom; if (o.bottom) sw($('#swBottom'), 'bottom');
+}
+$('#compareBtn').onclick = async () => {
+  const v = getViewer(), r = rig(), box = $('#compare');
+  box.innerHTML = '<p class="muted tiny">Generando vistas…</p>';
+  const out = [];
+  for (const L of LOOKS) { v.set(r, outfitFromLook(L)); await sleep(30); out.push([L, v.snapshot(300, 420, 0.4)]); }
+  v.set(r, curOutfit());
+  box.innerHTML = out.map(([L, url]) => `<figure data-l="${L.id}"><img src="${url}" alt="${L.name}"><figcaption>${L.name}</figcaption></figure>`).join('');
+  box.querySelectorAll('figure').forEach(f => f.onclick = () => { selectLook(f.dataset.l); $('#fit').scrollTo({ top: 0, behavior: 'smooth' }); });
+};
+$('#chooseLook').onclick = () => { S.outfit = curOutfit(); if (S.lookId !== 'mine') S.design.style = LOOKS.find(l => l.id === S.lookId).style; save(); show('order'); };
+
+/* ---------- ficha de confección ---------- */
+const GNAME = (id) => GARMENT_LIST.find(x => x.id === id)?.name || id;
+const LBL = { short: 'Manga corta', long: 'Manga larga', '3q': 'Manga 3/4', none: 'Sin manga', crop: 'Corto', hip: 'A la cadera', mini: 'Mini', knee: 'A la rodilla', midi: 'Midi', slim: 'Pierna slim', straight: 'Pierna recta', wide: 'Pierna ancha' };
+function pieceInfo(p) {
+  const mat = pickMaterial(p, needsSet()), specs = garmentSpecs(S.m, p, S.posture), R = recommendations(S.m, p, needsSet(), S.limbs, S.posture);
+  const adapt = (R.sections.find(s => s.title.startsWith('Adaptaciones')) || { items: [] }).items;
+  const det = [p.fit && `Ajuste ${p.fit}`, isTop(p.garment) && LBL[p.sleeve], p.garment === 'pant' || p.garment === 'jogger' ? LBL[p.pantFit] : LBL[p.length], p.pattern && p.pattern !== 'liso' ? `Tela a ${p.pattern}` : null].filter(Boolean);
+  return { p, mat, specs, adapt, det };
+}
+function renderOrder() {
+  const o = curOutfit(); const v = getViewer(); v.mount($('#fitViewer')); v.set(rig(), o);
+  const snap = v.snapshot(360, 480, 0.35);
+  const P = o.pieces.map(pieceInfo);
+  const owned = Number(S.design.owned || 0);
+  $('#orderBody').innerHTML = `
+    <img class="snap" src="${snap}" alt="Vista previa">
+    <div class="card"><h3>Cliente</h3><table class="otable"><tr><td>Nombre</td><td>${esc(S.name || '—')}</td></tr><tr><td>Postura de uso</td><td>${S.posture === 'seat' ? 'Sentado/a' : 'De pie'}</td></tr>
+      ${M_LABELS.map(([k, l]) => `<tr><td>${l}</td><td>${Math.round(S.m[k])} cm</td></tr>`).join('')}</table></div>
+    ${P.map((x, i) => `<div class="card"><div class="card-h"><h3>${i + 1}. ${GNAME(x.p.garment)} · ${x.p.style}</h3><label class="tiny"><input type="checkbox" data-pi="${i}" checked> Incluir</label></div>
+      <div>${x.det.map(d => `<span class="tag">${d}</span>`).join('')}<span class="tag"><i style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${x.p.color};vertical-align:-1px"></i> Color</span></div>
+      <table class="otable">${x.specs.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>
+      <div class="mat"><b>${x.mat.name}</b><div class="comp">${x.mat.comp}</div><ul>${x.mat.extras.map(e => `<li>${e}</li>`).join('')}</ul></div>
+      ${x.adapt.length ? `<div class="mat"><b>Adaptaciones</b><ul>${x.adapt.map(a => `<li>${a}</li>`).join('')}</ul></div>` : ''}
+    </div>`).join('')}
+    ${S.design.notes ? `<div class="card"><h3>Detalles</h3><p class="muted">${esc(S.design.notes)}</p></div>` : ''}
+    <div class="card notice"><h3>♻ Compra consciente</h3><p class="muted">Cantidad: <b>1 unidad por prenda</b>, hecha a tu medida.${owned >= 3 ? ' Ya tienes varias prendas parecidas: revisa si esta combina con ellas antes de enviarla.' : ''} Medidas estimadas por escaneo: pide al taller que las confirme con cinta métrica en la primera prueba.</p></div>
+    <button class="btn primary" id="oPdf">Descargar ficha (PDF)</button>
+    <button class="btn ghost" id="oShare">Compartir con mi taller</button>
+    <button class="btn ghost" id="oSave">Guardar pedido</button>`;
+  const chosen = () => P.filter((_, i) => $(`[data-pi="${i}"]`).checked);
+  $('#oPdf').onclick = () => { buildPrint(chosen(), snap); window.print(); };
+  $('#oShare').onclick = async () => {
+    const txt = orderText(chosen());
+    try { if (navigator.share) await navigator.share({ title: 'Ficha de confección · Unik', text: txt }); else { await navigator.clipboard.writeText(txt); toast('Ficha copiada al portapapeles'); } } catch { }
+  };
+  $('#oSave').onclick = () => { S.orders.push({ date: new Date().toISOString(), text: orderText(chosen()) }); save(); toast('Pedido guardado en tu teléfono'); };
+}
+function orderText(P) {
+  let t = `FICHA DE CONFECCIÓN · UNIK\nCliente: ${S.name || '—'} · Postura: ${S.posture === 'seat' ? 'sentado/a' : 'de pie'}\n\nMEDIDAS DEL CUERPO\n` + M_LABELS.map(([k, l]) => `- ${l}: ${Math.round(S.m[k])} cm`).join('\n');
+  P.forEach((x, i) => {
+    t += `\n\n${i + 1}. ${GNAME(x.p.garment).toUpperCase()} (${x.p.style}) · ${x.det.join(', ')} · color ${x.p.color}\n` + x.specs.map(([k, v]) => `- ${k}: ${v}`).join('\n');
+    t += `\nMaterial: ${x.mat.name} (${x.mat.comp})\n` + x.mat.extras.map(e => `- ${e}`).join('\n');
+    if (x.adapt.length) t += '\nAdaptaciones:\n' + x.adapt.map(a => `- ${a}`).join('\n');
+  });
+  if (S.design.notes) t += `\n\nDetalles: ${S.design.notes}`;
+  t += '\n\nCantidad: 1 unidad por prenda. Medidas estimadas por escaneo 3D: confirmar con cinta métrica.';
+  return t;
+}
+function buildPrint(P, snap) {
+  $('#print').innerHTML = `<img class="logo" src="logo.png"><h1>Ficha de confección</h1><img class="snap" src="${snap}">
+    <p>Cliente: <b>${esc(S.name || '—')}</b> · Postura de uso: ${S.posture === 'seat' ? 'sentado/a' : 'de pie'} · Fecha: ${new Date().toLocaleDateString('es-PE')}</p>
+    <h2>Medidas del cuerpo</h2><table>${M_LABELS.map(([k, l]) => `<tr><td>${l}</td><td>${Math.round(S.m[k])} cm</td></tr>`).join('')}</table>
+    ${P.map((x, i) => `<h2>${i + 1}. ${GNAME(x.p.garment)} · ${x.p.style} · ${x.det.join(', ')} · color ${x.p.color}</h2>
+      <table>${x.specs.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>
+      <p><b>Material:</b> ${x.mat.name} — ${x.mat.comp}</p><ul>${x.mat.extras.map(e => `<li>${e}</li>`).join('')}</ul>
+      ${x.adapt.length ? `<p><b>Adaptaciones</b></p><ul>${x.adapt.map(a => `<li>${a}</li>`).join('')}</ul>` : ''}`).join('')}
+    ${S.design.notes ? `<p><b>Detalles:</b> ${esc(S.design.notes)}</p>` : ''}
+    <p style="font-size:11px">Cantidad: 1 unidad por prenda. Medidas estimadas por escaneo 3D (±3 cm): confirmar con cinta métrica en la primera prueba.</p>`;
+}
+
+// exponer para pruebas
+window.__unik = { S, show, selectLook, LOOKS, processScan };
