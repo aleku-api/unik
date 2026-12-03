@@ -78,6 +78,11 @@ function patternTex(kind) {
   g.fillStyle = '#fff'; g.fillRect(0, 0, 256, 256);
   if (kind === 'rayas') { g.fillStyle = '#00000038'; for (let x = 0; x < 256; x += 32) g.fillRect(x, 0, 12, 256); }
   if (kind === 'cuadros') { g.fillStyle = '#00000030'; for (let x = 0; x < 256; x += 64) { g.fillRect(x, 0, 22, 256); g.fillRect(0, x, 256, 22); } }
+  if (kind === 'flores') {
+    const cols = ['#ffffff66', '#00000026', '#ffffff40'];
+    for (let i = 0; i < 46; i++) { const x = (i * 97) % 256, y = (i * 53 + (i % 3) * 29) % 256; g.fillStyle = cols[i % 3];
+      for (let k = 0; k < 5; k++) { const an = k / 5 * Math.PI * 2; g.beginPath(); g.arc(x + Math.cos(an) * 5, y + Math.sin(an) * 5, 4, 0, 7); g.fill(); } }
+  }
   if (kind === 'denim') { for (let i = -256; i < 512; i += 4) { g.strokeStyle = i % 8 ? '#00000014' : '#ffffff22'; g.beginPath(); g.moveTo(i, 0); g.lineTo(i + 256, 256); g.stroke(); } }
   if (kind === 'tejido') { for (let y = 0; y < 256; y += 8) for (let x = 0; x < 256; x += 8) { g.fillStyle = (x + y) % 16 ? '#00000010' : '#ffffff10'; g.fillRect(x, y, 8, 8); } }
   const t = new THREE.CanvasTexture(cv);
@@ -344,6 +349,29 @@ export function buildOutfit(rig, outfit) {
         g.add(new THREE.Mesh(sweep(c, { per: 8, seg: 28 }), mTop));
       }
     }
+  }
+  // ---- calzado
+  if (outfit.shoes) {
+    const [kind, col] = outfit.shoes;
+    const sm = new THREE.MeshStandardMaterial({ color: col, roughness: kind === 'sneakers' ? 0.7 : 0.4, metalness: 0.05 });
+    for (const k of ['ll', 'rl']) {
+      const st = rig.limbs[k] || 'full'; if (st === 'none' || st === 'partial') continue;
+      const c = rig.legs[k], a = c[4], fs = kind === 'flats' ? 1.07 : 1.13;
+      g.add(ellipsoid([a.p[0], rig.ankleY * 0.55, a.p[2] + 0.045 * H], 0.028 * H * fs, 0.025 * H * (kind === 'flats' ? 1.05 : 1.2), 0.072 * H * fs, sm));
+      if (kind === 'boots') {
+        const lift = (r, f) => ({ p: [r.p[0], r.p[1], r.p[2]], a: r.a * f + off, b: r.b * f + off });
+        const top = { p: c[3].p.map((v, i) => v + (c[2].p[i] - v) * 0.25), a: (c[3].a + c[2].a) / 2, b: (c[3].b + c[2].b) / 2 };
+        g.add(new THREE.Mesh(sweep([lift({ p: [a.p[0], rig.ankleY * 0.5, a.p[2]], a: a.a * 1.25, b: a.b * 1.25 }, 1.12), lift(a, 1.2), lift(c[3], 1.12), lift(top, 1.12)], { per: 6, seg: 24, capStart: true }), sm));
+      }
+    }
+  }
+  // ---- cinturón
+  if (outfit.belt && top && top.kind !== 'hoodie' && top.kind !== 'blazer') {
+    const y = top.kind === 'dress' ? rig.waistY : rig.waistY - 0.012 * H, r = torsoAt(rig, y), e = (top.kind === 'dress' ? top.ease : (bottom && bottom.ease) || 1.05) || 1.05;
+    const belt = new THREE.Mesh(new THREE.TorusGeometry(1, 0.06, 8, 48), new THREE.MeshStandardMaterial({ color: outfit.belt, roughness: 0.45 }));
+    belt.rotation.x = Math.PI / 2; belt.position.y = y * U;
+    belt.scale.set((r.a * e + off * 2.2) * U, (r.b * e + off * 2.2) * U, 0.014 * H * U * 6);
+    g.add(belt);
   }
   return g;
 }

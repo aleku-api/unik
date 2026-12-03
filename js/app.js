@@ -1,6 +1,7 @@
 // Unik · App principal
 import { Viewer, buildRig } from './avatar.js';
 import { Scanner, loadDetector, measureFront, measureSide } from './scan.js';
+import { STYLES, styleById } from './styles.js';
 import { completeMeasures, M_LABELS, recommendations, garmentSpecs, pickMaterial, GARMENT_LIST, silhouette, MATERIALS } from './reco.js';
 
 const $ = (s) => document.querySelector(s);
@@ -8,7 +9,7 @@ const $$ = (s) => [...document.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 /* ---------- estado ---------- */
-const DEF_DESIGN = { garment: 'polo', style: 'minimal', fit: 'regular', sleeve: 'short', length: 'hip', pantFit: 'straight', climate: 'templado', priority: ['comodidad'], color: '#f2f2f2', pattern: 'liso', owned: '0', notes: '' };
+const DEF_DESIGN = { garment: 'polo', style: 'minimalista', fit: 'regular', sleeve: 'short', length: 'hip', pantFit: 'straight', climate: 'templado', priority: ['comodidad'], color: '#f2f2f2', pattern: 'liso', owned: '0', notes: '' };
 let S = load() || { name: '', height: null, posture: 'stand', m: null, limbs: { la: 'full', ra: 'full', ll: 'full', rl: 'full' }, needs: [], design: { ...DEF_DESIGN }, outfit: null, lookId: 'mine', orders: [] };
 function load() { try { return JSON.parse(localStorage.getItem('unik') || 'null'); } catch { return null; } }
 function save() { localStorage.setItem('unik', JSON.stringify(S)); }
@@ -272,8 +273,14 @@ function renderDesign() {
   const lenOpts = g === 'dress' || g === 'skirt' ? [['mini', 'Mini'], ['knee', 'A la rodilla'], ['midi', 'Midi'], ['long', 'Largo']] : [['crop', 'Corto'], ['hip', 'A la cadera'], ['long', 'Largo']];
   $('#designForm').innerHTML = `
     <p class="muted">${S.name ? esc(S.name) + ', cuéntanos' : 'Cuéntanos'} qué prenda quieres. Usaremos tus medidas para que te quede a la primera.</p>
+    <div class="field"><span>1 · Elige tu estilo</span><p class="hint" style="margin:0">Cada outfit de referencia se muestra en tu propio cuerpo 3D. Toca uno para usarlo como base.</p>
+      <div class="stylegrid" id="dSt">
+        <button class="scard free${d.style === 'libre' ? ' on' : ''}" data-s="libre"><div class="ph">✎</div><b>Lo armo yo</b><small>No sé qué estilo: elijo cada detalle</small></button>
+        ${STYLES.map(st => `<button class="scard${d.style === st.id ? ' on' : ''}" data-s="${st.id}"><img data-thumb="${st.id}" alt="${st.name}"${thumbs.map[st.id] ? ` src="${thumbs.map[st.id]}"` : ''}><b>${st.name}</b><small>${st.desc}</small></button>`).join('')}
+      </div></div>
+    <div class="card" id="dStInfo"></div>
+    <div class="field"><span>2 · Personaliza tu prenda</span><p class="hint" style="margin:0">Ajusta lo que quieras; si elegiste «Lo armo yo», aquí decides todo.</p></div>
     <div class="field"><span>Prenda</span><div id="dG">${chips(GARMENT_LIST.map(x => [x.id, x.name]))}</div></div>
-    <div class="field"><span>Estilo</span><div id="dS">${chips([['minimal', 'Minimal'], ['casual', 'Casual'], ['formal', 'Formal'], ['urbano', 'Urbano'], ['deportivo', 'Deportivo'], ['elegante', 'Elegante']])}</div></div>
     <div class="field"><span>Ajuste</span><div id="dF">${chips([['ceñido', 'Ceñido'], ['regular', 'Regular'], ['holgado', 'Holgado']])}</div></div>
     ${isTop(g) ? `<div class="field"><span>Manga</span><div id="dM">${chips([['none', 'Sin manga'], ['short', 'Corta'], ['3q', '3/4'], ['long', 'Larga']])}</div></div>` : ''}
     ${g === 'pant' || g === 'jogger' ? `<div class="field"><span>Pierna</span><div id="dP">${chips([['slim', 'Slim'], ['straight', 'Recta'], ['wide', 'Ancha']])}</div></div>` : ''}
@@ -281,13 +288,20 @@ function renderDesign() {
     <div class="field"><span>¿Para qué clima?</span><div id="dC">${chips([['calor', 'Calor'], ['templado', 'Templado'], ['frio', 'Frío']])}</div></div>
     <div class="field"><span>Lo más importante para ti</span><div id="dPr">${chips([['comodidad', 'Comodidad'], ['durabilidad', 'Durabilidad'], ['sostenible', 'Sostenible'], ['cuidado', 'Fácil cuidado']], true)}</div></div>
     <div class="field"><span>Color</span><div class="swatches" id="dCol">${COLORS.map(c => `<button class="sw" data-c="${c}" style="background:${c}"></button>`).join('')}</div></div>
-    <div class="field"><span>Diseño de la tela</span><div id="dPt">${chips([['liso', 'Liso'], ['rayas', 'Rayas'], ['cuadros', 'Cuadros']])}</div></div>
+    <div class="field"><span>Diseño de la tela</span><div id="dPt">${chips([['liso', 'Liso'], ['rayas', 'Rayas'], ['cuadros', 'Cuadros'], ['flores', 'Flores']])}</div></div>
     <div class="field"><span>¿Cuántas prendas parecidas ya tienes?</span><div id="dO">${chips([['0', 'Ninguna'], ['1', '1 o 2'], ['3', '3 a 5'], ['6', 'Más de 5']])}</div></div>
     <label class="field"><span>Detalles que quieras <em>(opcional)</em></span><textarea id="dN" rows="2" placeholder="Bolsillos, botones, bordado…">${esc(d.notes)}</textarea></label>
     <button class="btn primary" id="dGo">Ver recomendaciones</button>`;
-  const upd = (k, rerender) => (v) => { d[k] = v; if (k === 'garment') { if (v === 'dress' || v === 'skirt') d.length = ['mini', 'knee', 'midi', 'long'].includes(d.length) ? d.length : 'midi'; else if (isTop(v)) d.length = ['crop', 'hip', 'long'].includes(d.length) ? d.length : 'hip'; } save(); if (rerender) renderDesign(); };
+  const upd = (k, rerender) => (v) => { d[k] = v; S.outfit = null; S.lookId = 'mine'; if (k === 'garment') { if (v === 'dress' || v === 'skirt') d.length = ['mini', 'knee', 'midi', 'long'].includes(d.length) ? d.length : 'midi'; else if (isTop(v)) d.length = ['crop', 'hip', 'long'].includes(d.length) ? d.length : 'hip'; } save(); if (rerender) renderDesign(); };
   chipGroup($('#dG .chips'), { value: d.garment, onChange: upd('garment', true) });
-  chipGroup($('#dS .chips'), { value: d.style, onChange: upd('style') });
+  $$('#dSt .scard').forEach(b => b.onclick = () => {
+    const sc = $('#design').scrollTop;
+    if (b.dataset.s === 'libre') { d.style = 'libre'; S.lookId = 'mine'; S.outfit = null; save(); renderDesign(); }
+    else { applyStyle(styleById(b.dataset.s)); renderDesign(); }
+    $('#design').scrollTop = sc;
+  });
+  renderStyleInfo();
+  genThumbs();
   chipGroup($('#dF .chips'), { value: d.fit, onChange: upd('fit') });
   if ($('#dM')) chipGroup($('#dM .chips'), { value: d.sleeve, onChange: upd('sleeve') });
   if ($('#dP')) chipGroup($('#dP .chips'), { value: d.pantFit, onChange: upd('pantFit') });
@@ -296,14 +310,61 @@ function renderDesign() {
   chipGroup($('#dPr .chips'), { multi: true, value: d.priority, onChange: upd('priority') });
   chipGroup($('#dPt .chips'), { value: d.pattern, onChange: upd('pattern') });
   chipGroup($('#dO .chips'), { value: d.owned, onChange: upd('owned') });
-  $$('#dCol .sw').forEach(b => { b.classList.toggle('on', b.dataset.c === d.color); b.onclick = () => { d.color = b.dataset.c; save(); $$('#dCol .sw').forEach(x => x.classList.toggle('on', x === b)); }; });
+  $$('#dCol .sw').forEach(b => { b.classList.toggle('on', b.dataset.c === d.color); b.onclick = () => { d.color = b.dataset.c; S.outfit = null; S.lookId = 'mine'; save(); $$('#dCol .sw').forEach(x => x.classList.toggle('on', x === b)); }; });
   $('#dN').oninput = (e) => { d.notes = e.target.value; save(); };
   $('#dGo').onclick = () => { S.lookId = 'mine'; S.outfit = outfitFromDesign(d); save(); show('reco'); };
+}
+
+/* ---------- estilos: miniaturas y aplicación ---------- */
+const thumbs = { key: '', map: {}, busy: false };
+async function genThumbs() {
+  if (!S.m) return;
+  const key = JSON.stringify([S.m, S.limbs, S.posture]);
+  if (thumbs.key === key || thumbs.busy) return;
+  thumbs.busy = true; thumbs.map = {};
+  const v = getViewer(), r = rig();
+  for (const st of STYLES) {
+    v.set(r, outfitFromStyle(st));
+    thumbs.map[st.id] = v.snapshot(240, 330, 0.42);
+    document.querySelectorAll(`img[data-thumb="${st.id}"]`).forEach(i => i.src = thumbs.map[st.id]);
+    await sleep(10);
+  }
+  thumbs.key = key; thumbs.busy = false;
+  if ($('#fit').classList.contains('show')) drawFit();
+  else if ($('#body').classList.contains('show')) v.set(r, null);
+}
+function renderStyleInfo() {
+  const el = $('#dStInfo'); if (!el) return;
+  const st = styleById(S.design.style);
+  if (st.id === 'libre') { el.innerHTML = `<h3>✎ Diseño libre</h3><p class="muted">Elige abajo la prenda, el ajuste, el color y la tela. Puedes volver a elegir un estilo cuando quieras.</p>`; return; }
+  el.innerHTML = `<div class="card-h"><h3>${st.name}</h3><button class="link" data-go="fit">Ver en 3D</button></div><p class="muted">${st.tip}</p><b class="tiny">Piezas clave del outfit</b><ul>${st.pieces.map(x => `<li>${x}</li>`).join('')}</ul>`;
+}
+function applyStyle(st) {
+  const d = S.design; d.style = st.id;
+  if (st.dress) { const [sl, len, fit] = st.dress; Object.assign(d, { garment: 'dress', sleeve: sl, length: len, fit }); }
+  else if (st.main === 'top') { const [k, sl, len, fit] = st.top; Object.assign(d, { garment: k, sleeve: sl, length: len, fit }); }
+  else { const [k, pf, len] = st.bottom; Object.assign(d, { garment: k, pantFit: pf || 'straight', length: len || 'knee', fit: st.bottomFit || 'regular' }); }
+  const i = st.dress || st.main === 'top' ? 0 : 1;
+  d.color = st.colors[i]; d.pattern = (st.patterns && st.patterns[i]) || 'liso';
+  S.lookId = st.id; S.outfit = outfitFromStyle(st); save();
 }
 
 /* ---------- prenda -> avatar ---------- */
 const EASE = { 'ceñido': 1.02, regular: 1.06, holgado: 1.14 };
 function outfitFromDesign(d) {
+  const st = STYLES.find(x => x.id === d.style);
+  if (st) {
+    const o = outfitFromStyle(st), mat = pickMaterial(d, needsSet()), ease = EASE[d.fit] || 1.06;
+    const zone = d.garment === 'dress' ? 'dress' : isTop(d.garment) ? 'top' : 'bottom';
+    if (zone === 'dress') { o.top = { kind: 'dress', sleeve: d.sleeve, skirtLen: d.length, ease }; delete o.bottom; o.colors.top = d.color; o.fabrics.top = mat.look; o.patterns.top = d.pattern; o.pieces = [{ ...d }]; return o; }
+    if (zone === 'top') { o.top = { kind: d.garment, sleeve: d.sleeve, length: d.length, ease }; o.colors.top = d.color; o.fabrics.top = mat.look; o.patterns.top = d.pattern; }
+    else { o.bottom = { kind: d.garment, fit: d.pantFit, length: d.length, ease }; o.colors.bottom = d.color; o.fabrics.bottom = mat.look; o.patterns.bottom = d.pattern; }
+    if (!o.bottom) { o.bottom = { kind: 'pant', fit: 'straight', ease: 1.05 }; o.colors.bottom = '#1c1c1f'; o.fabrics.bottom = 'sastre'; }
+    if (zone === 'bottom' && o.top && o.top.kind === 'dress') { o.top = { kind: 'polo', sleeve: 'short', length: 'hip', ease: 1.06 }; o.colors.top = '#f2f2f2'; o.fabrics.top = 'algodon'; }
+    const other = o.pieces.find(p => (zone === 'top') !== isTop(p.garment) && p.garment !== 'dress');
+    o.pieces = [{ ...d }, ...(other ? [other] : [])];
+    return o;
+  }
   const mat = pickMaterial(d, needsSet()), ease = EASE[d.fit] || 1.06;
   const o = { colors: {}, fabrics: {}, patterns: {}, pieces: [] };
   if (d.garment === 'dress') { o.top = { kind: 'dress', sleeve: d.sleeve, skirtLen: d.length, ease }; o.colors.top = d.color; o.fabrics.top = mat.look; o.patterns.top = d.pattern; o.pieces.push({ ...d }); return o; }
@@ -316,27 +377,22 @@ function outfitFromDesign(d) {
   }
   return o;
 }
-const LOOKS = [
-  { id: 'minimal', name: 'Minimal', style: 'minimal', desc: 'Polo de algodón pima y pantalón recto. Básicos que combinan con todo.', top: ['polo', 'short', 'hip', 'regular'], bottom: ['pant', 'straight'], colors: ['#f2f2f2', '#1c1c1f'], fab: ['algodon', 'sastre'] },
-  { id: 'formal', name: 'Formal', style: 'formal', desc: 'Blazer de lana fría y pantalón slim de gabardina.', top: ['blazer', 'long', 'hip', 'regular'], bottom: ['pant', 'slim'], colors: ['#2a2a2e', '#2a2a2e'], fab: ['sastre', 'sastre'] },
-  { id: 'urbano', name: 'Urbano', style: 'urbano', desc: 'Polera holgada de french terry y jogger con puño.', top: ['hoodie', 'long', 'long', 'holgado'], bottom: ['jogger', 'straight'], colors: ['#6e6e75', '#111113'], fab: ['algodon', 'algodon'] },
-  { id: 'casual', name: 'Casual', style: 'casual', desc: 'Camisa de lino y jean de pierna ancha.', top: ['camisa', 'short', 'hip', 'regular'], bottom: ['pant', 'wide'], colors: ['#a9c4d9', '#1f2a44'], fab: ['lino', 'denim'] },
-  { id: 'elegante', name: 'Elegante', style: 'elegante', desc: 'Vestido midi de tencel con caída fluida.', dress: ['3q', 'midi', 'regular'], colors: ['#7a2e3a'], fab: ['satin'] },
-  { id: 'falda', name: 'Clásico', style: 'casual', desc: 'Blusa de algodón orgánico y falda a la rodilla.', top: ['blusa', '3q', 'crop', 'regular'], bottom: ['skirt', null, 'knee'], colors: ['#f2f2f2', '#3d4f3a'], fab: ['algodon', 'sastre'] },
-  { id: 'deportivo', name: 'Deportivo', style: 'deportivo', desc: 'Polo técnico ceñido y short de tela reciclada.', top: ['polo', 'short', 'hip', 'ceñido'], bottom: ['short', null], colors: ['#111113', '#6e6e75'], fab: ['tecnico', 'tecnico'] },
-];
-function outfitFromLook(L) {
-  const o = { colors: {}, fabrics: {}, patterns: {}, pieces: [] };
-  if (L.dress) {
-    const [sleeve, len, fit] = L.dress; o.top = { kind: 'dress', sleeve, skirtLen: len, ease: EASE[fit] }; o.colors.top = L.colors[0]; o.fabrics.top = L.fab[0];
-    o.pieces.push({ ...S.design, garment: 'dress', sleeve, length: len, fit, style: L.style, color: L.colors[0], pattern: 'liso' });
+function outfitFromStyle(st) {
+  const o = { colors: {}, fabrics: {}, patterns: {}, pieces: [], shoes: st.shoes, belt: st.belt };
+  const P = st.patterns || [];
+  if (st.dress) {
+    const [sleeve, len, fit] = st.dress; o.top = { kind: 'dress', sleeve, skirtLen: len, ease: EASE[fit] };
+    o.colors.top = st.colors[0]; o.fabrics.top = st.fab[0]; o.patterns.top = P[0] || 'liso';
+    o.pieces.push({ ...S.design, garment: 'dress', sleeve, length: len, fit, style: st.id, color: st.colors[0], pattern: P[0] || 'liso' });
     return o;
   }
-  const [tk, sl, tl, tf] = L.top, [bk, bf, bl] = L.bottom;
-  o.top = { kind: tk, sleeve: sl, length: tl, ease: EASE[tf] }; o.bottom = { kind: bk, fit: bf || 'straight', length: bl || 'knee', ease: bk === 'skirt' ? 1.06 : 1.05 };
-  o.colors = { top: L.colors[0], bottom: L.colors[1] }; o.fabrics = { top: L.fab[0], bottom: L.fab[1] };
-  o.pieces.push({ ...S.design, garment: tk, sleeve: sl, length: tl, fit: tf, style: L.style, color: L.colors[0], pattern: 'liso' });
-  o.pieces.push({ ...S.design, garment: bk, pantFit: bf || 'straight', length: bl || 'knee', fit: 'regular', style: L.style, color: L.colors[1], pattern: 'liso' });
+  const [tk, sl, tl, tf] = st.top, [bk, bf, bl] = st.bottom;
+  o.top = { kind: tk, sleeve: sl, length: tl, ease: EASE[tf] };
+  o.bottom = { kind: bk, fit: bf || 'straight', length: bl || 'knee', ease: st.bottomFit ? EASE[st.bottomFit] : bk === 'skirt' ? 1.06 : 1.05 };
+  o.colors = { top: st.colors[0], bottom: st.colors[1] }; o.fabrics = { top: st.fab[0], bottom: st.fab[1] }; o.patterns = { top: P[0] || 'liso', bottom: P[1] || 'liso' };
+  const pt = { ...S.design, garment: tk, sleeve: sl, length: tl, fit: tf, style: st.id, color: st.colors[0], pattern: P[0] || 'liso' };
+  const pb = { ...S.design, garment: bk, pantFit: bf || 'straight', length: bl || 'knee', fit: st.bottomFit || 'regular', style: st.id, color: st.colors[1], pattern: P[1] || 'liso' };
+  o.pieces = st.main === 'bottom' ? [pb, pt] : [pt, pb];
   return o;
 }
 
@@ -345,7 +401,7 @@ function renderReco() {
   const d = S.design, R = recommendations(S.m, d, needsSet(), S.limbs, S.posture), mt = R.material;
   const owned = Number(d.owned || 0);
   $('#recoBody').innerHTML = `
-    <div class="card"><span class="tiny muted">Para tu ${R.sil.name.toLowerCase()}</span><h2>${GARMENT_LIST.find(x => x.id === d.garment).name} ${d.style}</h2><p class="muted">${R.sil.desc}</p></div>
+    <div class="card"><span class="tiny muted">Para tu ${R.sil.name.toLowerCase()}</span><h2>${GARMENT_LIST.find(x => x.id === d.garment).name} · ${styleById(d.style).name}</h2><p class="muted">${R.sil.desc}</p></div>
     ${owned >= 3 ? `<div class="card notice"><h3>♻ Antes de pedir</h3><p class="muted">Nos contaste que ya tienes ${owned >= 6 ? 'más de 5' : '3 a 5'} prendas parecidas. ¿Y si esta vez la diseñas en un color o corte que combine con lo que ya tienes? Así cada prenda se usa más.</p></div>` : ''}
     ${R.sections.map(s => `<div class="card rsec"><h3><span>${s.icon}</span>${s.title}</h3><ul>${s.items.map(i => `<li>${i}</li>`).join('')}</ul></div>`).join('')}
     <div class="card"><h3>🧵 Materiales recomendados</h3>
@@ -360,21 +416,21 @@ function renderReco() {
 function curOutfit() { return S.outfit || outfitFromDesign(S.design); }
 function renderFit() {
   const v = getViewer(); v.mount($('#fitViewer'));
-  const looks = [{ id: 'mine', name: 'Mi diseño' }, ...LOOKS];
+  const looks = [{ id: 'mine', name: 'Mi diseño' }, ...STYLES];
   $('#looks').innerHTML = looks.map(l => `<button class="chip${S.lookId === l.id ? ' on' : ''}" data-l="${l.id}">${l.name}</button>`).join('');
   $$('#looks .chip').forEach(b => b.onclick = () => { selectLook(b.dataset.l); });
   drawFit();
 }
 function selectLook(id) {
-  S.lookId = id; S.outfit = id === 'mine' ? outfitFromDesign(S.design) : outfitFromLook(LOOKS.find(l => l.id === id)); save();
+  S.lookId = id; S.outfit = id === 'mine' ? outfitFromDesign(S.design) : outfitFromStyle(styleById(id)); save();
   $$('#looks .chip').forEach(b => b.classList.toggle('on', b.dataset.l === id));
   drawFit();
 }
 function drawFit() {
   const o = curOutfit(); getViewer().set(rig(), o);
-  const L = LOOKS.find(l => l.id === S.lookId);
+  const L = S.lookId !== 'mine' ? styleById(S.lookId) : null;
   const mat = o.pieces.map(p => pickMaterial(p, needsSet()).name);
-  $('#lookInfo').innerHTML = `<h3>${L ? L.name : 'Mi diseño'}</h3><p class="muted">${L ? L.desc : 'La prenda que diseñaste, con tus medidas.'}</p><div>${[...new Set(mat)].map(m => `<span class="tag">${m}</span>`).join('')}</div>`;
+  $('#lookInfo').innerHTML = `<h3>${L ? L.name : 'Mi diseño'}</h3><p class="muted">${L ? L.tip : 'La prenda que diseñaste, con tus medidas.'}</p>${L ? `<ul>${L.pieces.map(x => `<li>${x}</li>`).join('')}</ul>` : ''}<div>${[...new Set(mat)].map(m => `<span class="tag">${m}</span>`).join('')}</div>`;
   const sw = (el, part) => {
     el.innerHTML = COLORS.map(c => `<button class="sw${o.colors[part] === c ? ' on' : ''}" data-c="${c}" style="background:${c}"></button>`).join('');
     el.querySelectorAll('.sw').forEach(b => b.onclick = () => {
@@ -386,15 +442,12 @@ function drawFit() {
   sw($('#swTop'), 'top'); $('#swBottom').parentElement.hidden = !o.bottom; if (o.bottom) sw($('#swBottom'), 'bottom');
 }
 $('#compareBtn').onclick = async () => {
-  const v = getViewer(), r = rig(), box = $('#compare');
-  box.innerHTML = '<p class="muted tiny">Generando vistas…</p>';
-  const out = [];
-  for (const L of LOOKS) { v.set(r, outfitFromLook(L)); await sleep(30); out.push([L, v.snapshot(300, 420, 0.4)]); }
-  v.set(r, curOutfit());
-  box.innerHTML = out.map(([L, url]) => `<figure data-l="${L.id}"><img src="${url}" alt="${L.name}"><figcaption>${L.name}</figcaption></figure>`).join('');
+  const box = $('#compare');
+  box.innerHTML = STYLES.map(st => `<figure data-l="${st.id}"><img data-thumb="${st.id}" alt="${st.name}"${thumbs.map[st.id] ? ` src="${thumbs.map[st.id]}"` : ''}><figcaption>${st.name}</figcaption></figure>`).join('');
   box.querySelectorAll('figure').forEach(f => f.onclick = () => { selectLook(f.dataset.l); $('#fit').scrollTo({ top: 0, behavior: 'smooth' }); });
+  await genThumbs();
 };
-$('#chooseLook').onclick = () => { S.outfit = curOutfit(); if (S.lookId !== 'mine') S.design.style = LOOKS.find(l => l.id === S.lookId).style; save(); show('order'); };
+$('#chooseLook').onclick = () => { if (S.lookId !== 'mine') applyStyle(styleById(S.lookId)); S.outfit = curOutfit(); save(); show('order'); };
 
 /* ---------- ficha de confección ---------- */
 const GNAME = (id) => GARMENT_LIST.find(x => x.id === id)?.name || id;
@@ -414,7 +467,7 @@ function renderOrder() {
     <img class="snap" src="${snap}" alt="Vista previa">
     <div class="card"><h3>Cliente</h3><table class="otable"><tr><td>Nombre</td><td>${esc(S.name || '—')}</td></tr><tr><td>Postura de uso</td><td>${S.posture === 'seat' ? 'Sentado/a' : 'De pie'}</td></tr>
       ${M_LABELS.map(([k, l]) => `<tr><td>${l}</td><td>${Math.round(S.m[k])} cm</td></tr>`).join('')}</table></div>
-    ${P.map((x, i) => `<div class="card"><div class="card-h"><h3>${i + 1}. ${GNAME(x.p.garment)} · ${x.p.style}</h3><label class="tiny"><input type="checkbox" data-pi="${i}" checked> Incluir</label></div>
+    ${P.map((x, i) => `<div class="card"><div class="card-h"><h3>${i + 1}. ${GNAME(x.p.garment)} · ${styleById(x.p.style).name}</h3><label class="tiny"><input type="checkbox" data-pi="${i}" checked> Incluir</label></div>
       <div>${x.det.map(d => `<span class="tag">${d}</span>`).join('')}<span class="tag"><i style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${x.p.color};vertical-align:-1px"></i> Color</span></div>
       <table class="otable">${x.specs.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>
       <div class="mat"><b>${x.mat.name}</b><div class="comp">${x.mat.comp}</div><ul>${x.mat.extras.map(e => `<li>${e}</li>`).join('')}</ul></div>
@@ -436,7 +489,7 @@ function renderOrder() {
 function orderText(P) {
   let t = `FICHA DE CONFECCIÓN · UNIK\nCliente: ${S.name || '—'} · Postura: ${S.posture === 'seat' ? 'sentado/a' : 'de pie'}\n\nMEDIDAS DEL CUERPO\n` + M_LABELS.map(([k, l]) => `- ${l}: ${Math.round(S.m[k])} cm`).join('\n');
   P.forEach((x, i) => {
-    t += `\n\n${i + 1}. ${GNAME(x.p.garment).toUpperCase()} (${x.p.style}) · ${x.det.join(', ')} · color ${x.p.color}\n` + x.specs.map(([k, v]) => `- ${k}: ${v}`).join('\n');
+    t += `\n\n${i + 1}. ${GNAME(x.p.garment).toUpperCase()} (${styleById(x.p.style).name}) · ${x.det.join(', ')} · color ${x.p.color}\n` + x.specs.map(([k, v]) => `- ${k}: ${v}`).join('\n');
     t += `\nMaterial: ${x.mat.name} (${x.mat.comp})\n` + x.mat.extras.map(e => `- ${e}`).join('\n');
     if (x.adapt.length) t += '\nAdaptaciones:\n' + x.adapt.map(a => `- ${a}`).join('\n');
   });
@@ -448,7 +501,7 @@ function buildPrint(P, snap) {
   $('#print').innerHTML = `<img class="logo" src="logo.png"><h1>Ficha de confección</h1><img class="snap" src="${snap}">
     <p>Cliente: <b>${esc(S.name || '—')}</b> · Postura de uso: ${S.posture === 'seat' ? 'sentado/a' : 'de pie'} · Fecha: ${new Date().toLocaleDateString('es-PE')}</p>
     <h2>Medidas del cuerpo</h2><table>${M_LABELS.map(([k, l]) => `<tr><td>${l}</td><td>${Math.round(S.m[k])} cm</td></tr>`).join('')}</table>
-    ${P.map((x, i) => `<h2>${i + 1}. ${GNAME(x.p.garment)} · ${x.p.style} · ${x.det.join(', ')} · color ${x.p.color}</h2>
+    ${P.map((x, i) => `<h2>${i + 1}. ${GNAME(x.p.garment)} · ${styleById(x.p.style).name} · ${x.det.join(', ')} · color ${x.p.color}</h2>
       <table>${x.specs.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>
       <p><b>Material:</b> ${x.mat.name} — ${x.mat.comp}</p><ul>${x.mat.extras.map(e => `<li>${e}</li>`).join('')}</ul>
       ${x.adapt.length ? `<p><b>Adaptaciones</b></p><ul>${x.adapt.map(a => `<li>${a}</li>`).join('')}</ul>` : ''}`).join('')}
@@ -457,4 +510,4 @@ function buildPrint(P, snap) {
 }
 
 // exponer para pruebas
-window.__unik = { S, show, selectLook, LOOKS, processScan };
+window.__unik = { S, show, selectLook, STYLES, processScan, genThumbs };

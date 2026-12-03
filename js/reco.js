@@ -1,5 +1,6 @@
 // Unik · Medidas, silueta, recomendaciones y materiales
 // Lenguaje siempre positivo: describimos prendas y efectos visuales, nunca juzgamos el cuerpo.
+import { styleById } from './styles.js';
 
 export const ellipseC = (w, d) => { const a = w / 2, b = d / 2; return Math.PI * (3 * (a + b) - Math.sqrt((3 * a + b) * (a + 3 * b))); };
 const r1 = (v) => Math.round(v);
@@ -99,7 +100,7 @@ const GARMENTS = {
 export const GARMENT_LIST = Object.entries(GARMENTS).map(([id, g]) => ({ id, ...g }));
 
 export function pickMaterial(d, needs) {
-  const g = d.garment, st = d.style, cl = d.climate, pr = d.priority || [];
+  const g = d.garment, st = styleById(d.style).fam, cl = d.climate, pr = d.priority || [];
   const sens = needs.has('piel');
   let k;
   if (g === 'polo') k = st === 'deportivo' ? 'tecnico' : (d.fit === 'ceñido' || needs.has('movilidad')) ? 'pimaStretch' : 'pima';
@@ -132,14 +133,8 @@ export function recommendations(m, d, needs, limbs, posture) {
   S.push({ icon: '◡', title: 'Escote y largo', items: [tips.escote, tips.largo] });
   // ajuste según elección
   const fitTxt = { 'ceñido': 'Elegiste un ajuste ceñido: usa tela con 3–5 % de elastano para moverte con libertad.', regular: 'Ajuste regular: deja unos 8–10 cm de holgura en el pecho para un calce cómodo y limpio.', holgado: 'Ajuste holgado: elige telas con buena caída (tencel, modal, lino) para que el volumen se vea intencional.' }[d.fit];
-  const styleTxt = {
-    minimal: 'Minimal: líneas limpias, sin estampados; colores neutros que combinan con todo tu armario.',
-    casual: 'Casual: tejidos suaves y cortes relajados; añade un detalle (bolsillo, botones) para darle carácter.',
-    formal: 'Formal: costuras rectas, pinzas y telas con cuerpo (gabardina, lana fría).',
-    urbano: 'Urbano: volúmenes amplios, puños y bastas con elástico; tonos sobrios.',
-    deportivo: 'Deportivo: tejidos técnicos, costuras planas y paneles que acompañan el movimiento.',
-    elegante: 'Elegante: telas con caída y brillo suave (tencel, modal); acabados limpios.',
-  }[d.style];
+  const sty = styleById(d.style);
+  const styleTxt = `${sty.name}: ${sty.tip}`;
   S.push({ icon: '◇', title: 'Tu estilo y ajuste', items: [styleTxt, fitTxt].filter(Boolean) });
   // adaptaciones
   const A = [];

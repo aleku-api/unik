@@ -139,3 +139,14 @@ nav#tabs button.on{color:var(--tx)}
   #print h2{font-size:15px;margin-top:10px}
   #print ul{font-size:12px;padding-left:16px}
 }
+
+/* galería de estilos */
+.stylegrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.scard{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:0 0 8px;color:var(--tx);text-align:left;cursor:pointer;overflow:hidden;display:flex;flex-direction:column;font-family:inherit}
+.scard img,.scard .ph{width:100%;aspect-ratio:240/330;object-fit:cover;display:block;background:radial-gradient(circle at 50% 35%,#222226 0%,#0e0e10 75%)}
+.scard .ph{display:grid;place-items:center;font-size:34px;color:#cfcfd4}
+.scard b{font-size:12.5px;padding:6px 8px 0;line-height:1.2}
+.scard small{font-size:10.5px;color:var(--mut);padding:2px 8px 0;line-height:1.25}
+.scard.on{border-color:#f3f3f4;box-shadow:0 0 0 1px #f3f3f4}
+.scard.on b::after{content:" ✓"}
+.compare{grid-template-columns:repeat(3,1fr)}
